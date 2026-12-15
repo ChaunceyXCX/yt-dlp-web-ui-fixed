@@ -8,7 +8,7 @@ import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { CustomTemplate, DLFormat, DLMetadata } from '../types'
 import { toFormatArgs } from '../utils'
-import { fmtBytes } from './data'
+import { fmtBytes, isInstagramProfileUrl } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, Panel, Select, Spinner, TextInput, cx } from './ui'
 
@@ -41,6 +41,7 @@ const strings = {
     advanced: '高级参数',
     argsLabel: 'yt-dlp 参数（已做安全校验与引号解析）',
     filenameLabel: '文件名模板',
+    igProfileWarning: '检测到 Instagram 主页链接：yt-dlp 的主页提取器上游已不可用，建议改用单条帖子 /p/… 或 /reel/… 链接（并配置 cookies）。',
   },
   en: {
     applyTemplate: 'Apply a saved argument template',
@@ -70,6 +71,7 @@ const strings = {
     advanced: 'Advanced',
     argsLabel: 'yt-dlp arguments (validated, quotes are parsed)',
     filenameLabel: 'Filename template',
+    igProfileWarning: 'Instagram profile link detected: yt-dlp\'s profile extractor is broken upstream, use a single post (/p/…) or reel (/reel/…) link instead (with cookies configured).',
   },
 } as const
 
@@ -176,6 +178,12 @@ export default function QuickDownload() {
     if (lines.length === 0) {
       pushMessage(s.needUrl, 'warning')
       return
+    }
+
+    // the instagram profile extractor is broken upstream: tell the user before
+    // the task fails instead of letting them wait for the error
+    if (lines.some((l) => isInstagramProfileUrl(l))) {
+      pushMessage(s.igProfileWarning, 'warning')
     }
 
     setSubmitting(true)

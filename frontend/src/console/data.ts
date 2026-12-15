@@ -53,7 +53,9 @@ export const percentNumber = (percentage: string | undefined): number => {
 
 export const fmtBytes = (bytes: number | undefined | null, digits = 1): string => {
   if (!bytes || bytes <= 0 || !Number.isFinite(bytes)) return '0 B'
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  // PiB is included: some NAS/network volumes report a pool of 1 PiB or more,
+  // which used to be rendered as "1024.0 TiB"
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']
   const i = Math.min(units.length - 1, Math.floor(Math.log2(bytes) / 10))
   return `${(bytes / 2 ** (10 * i)).toFixed(i === 0 ? 0 : digits)} ${units[i]}`
 }
@@ -96,12 +98,44 @@ const readHistory = (): number[] => {
 /** sliding window of aggregate download speed samples, persisted across reloads */
 export const speedHistoryState = atom<number[]>(readHistory())
 
-export const pushSpeedSample = (history: number[], speed: number): number[] => {
+export const pushSpeedSample = (history: number[], speed: number, persist = true): number[] => {
   const next = [...history, speed].slice(-HISTORY_LIMIT)
+
+  if (!persist) return next
+
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
   } catch {
     // storage full / unavailable: keep the in-memory history only
   }
+
   return next
+}
+/**
+ * Detects an Instagram *profile* url.
+ *
+ * yt-dlp's instagram:user extractor is marked `_WORKING = False` upstream: it
+ * still parses `window._sharedData`, which Instagram removed from profile pages
+ * in 2023. Every profile url therefore fails with "Unable to extract data",
+ * while single posts/reels use a different extractor that still works.
+ */
+export const isInstagramProfileUrl = (url: string | undefined): boolean => {
+  if (!url) return false
+
+  try {
+    const parsed = new URL(url)
+    if (!/(^|\.)instagram\.com$/i.test(parsed.hostname)) return false
+
+    const path = parsed.pathname.replace(/\/+$/, '')
+
+    // single post / reel / igtv
+    if (/^\/(p|reel|reels|tv)\/[^/]+$/i.test(path)) return false
+
+    // stories and highlights have their own extractors
+    if (/^\/stories\//i.test(path)) return false
+
+    return /^\/[A-Za-z0-9_.]{1,30}$/.test(path)
+  } catch {
+    return false
+  }
 }

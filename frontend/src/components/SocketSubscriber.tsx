@@ -1,5 +1,5 @@
 import * as O from 'fp-ts/Option'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { take, timer } from 'rxjs'
 import { downloadsState } from '../atoms/downloads'
@@ -10,6 +10,7 @@ import { useSubscription } from '../hooks/observable'
 import { useToast } from '../hooks/toast'
 import { useI18n } from '../hooks/useI18n'
 import { useRPC } from '../hooks/useRPC'
+import { ProcessStatus } from '../types'
 import { datetimeCompareFunc, isRPCResponse } from '../utils'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 
@@ -25,6 +26,11 @@ const SocketSubscriber: React.FC<Props> = () => {
   const { i18n } = useI18n()
   const { client } = useRPC()
   const { pushMessage } = useToast()
+
+  // the poll runs every second: skipping identical payloads keeps the whole
+  // page from re-rendering while nothing changes
+  const lastPayload = useRef<string>('')
+  const idleTicks = useRef(0)
 
   const navigate = useNavigate()
 
@@ -71,12 +77,21 @@ const SocketSubscriber: React.FC<Props> = () => {
     }
   )
 
+  // while every task is in a terminal state there is nothing to follow in real
+  // time: poll at a fifth of the rate instead of hammering the server (and the
+  // renderer) once per second
+  const downloads = useAtomValue(downloadsState)
+  const active = O.isSome(downloads)
+    && downloads.value.some((d) => d.progress.process_status <= ProcessStatus.DOWNLOADING)
+
+  const interval = active ? rpcPollingTime : Math.max(rpcPollingTime * 5, 5000)
+
   useEffect(() => {
     if (connected) {
-      const sub = timer(0, rpcPollingTime).subscribe(() => client.running())
+      const sub = timer(0, interval).subscribe(() => client.running())
       return () => sub.unsubscribe()
     }
-  }, [connected, client, rpcPollingTime])
+  }, [connected, client, interval])
 
   return null
 }

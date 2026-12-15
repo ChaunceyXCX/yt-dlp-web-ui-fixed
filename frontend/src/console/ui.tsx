@@ -1,4 +1,5 @@
 import { LoaderCircle, Inbox } from 'lucide-react'
+import { memo } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 
 export const cx = (...parts: Array<string | false | null | undefined>) =>
@@ -111,7 +112,7 @@ export function ProgressBar({ value, tone = 'active', indeterminate = false }: {
   )
 }
 
-export function Sparkline({ points, className }: { points: number[]; className?: string }) {
+export const Sparkline = memo(function Sparkline({ points, className }: { points: number[]; className?: string }) {
   const w = 220
   const h = 44
   const max = Math.max(1, ...points)
@@ -133,7 +134,11 @@ export function Sparkline({ points, className }: { points: number[]; className?:
       {coords.length > 1 && <path d={line} fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeLinejoin="round" />}
     </svg>
   )
-}
+}, (prev, next) =>
+  prev.className === next.className
+  && prev.points.length === next.points.length
+  && prev.points.every((p, i) => p === next.points[i]),
+)
 
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (

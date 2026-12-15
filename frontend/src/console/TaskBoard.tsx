@@ -1,11 +1,11 @@
 import { ArrowDownWideNarrow, Ban, CheckSquare, RotateCcw, Search, Square, Trash2, XOctagon } from 'lucide-react'
 import { useAtomValue } from 'jotai'
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { activeDownloadsState } from '../atoms/downloads'
 import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { RPCResult } from '../types'
-import { fmtEta, fmtSpeed, hostOf, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
+import { fmtEta, fmtSpeed, hostOf, isInstagramProfileUrl, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, EmptyState, Panel, ProgressBar, Select, TextInput, cx } from './ui'
 
@@ -58,6 +58,7 @@ const strings = {
     noMatchTitle: '没有匹配的任务',
     noMatchHint: '试试切换状态过滤，或清空搜索关键字。',
     genericError: '下载失败：请查看「运行日志」定位原因（常见为链接失效、需要登录 cookies 或提取器暂不支持）。',
+    igProfileHint: '这是 Instagram 主页链接：yt-dlp 的 instagram:user 提取器已被上游标记为不可用（仍依赖 Instagram 已移除的 sharedData）。请改用单条帖子/短视频链接（/p/… 或 /reel/…），并在「设置 → 站点 Cookies」里填入已登录的 cookies。',
   },
   en: {
     filterAll: 'All',
@@ -104,6 +105,7 @@ const strings = {
     noMatchTitle: 'No matching task',
     noMatchHint: 'Try another status filter or clear the search box.',
     genericError: 'Download failed: check the Logs page (expired link, missing cookies or an unsupported extractor are the usual causes).',
+    igProfileHint: 'This is an Instagram profile url: yt-dlp\'s instagram:user extractor is marked broken upstream (it still relies on the sharedData blob Instagram removed). Use a single post/reel link (/p/… or /reel/…) and add your logged-in cookies under Settings → Site cookies.',
   },
 } as const
 
@@ -137,7 +139,7 @@ const retryArgs = (task: RPCResult): string => {
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-function TaskRow({ task, selected, onSelect, s, lang }: {
+const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
   task: RPCResult
   selected: boolean
   onSelect: (checked: boolean) => void
@@ -247,14 +249,28 @@ function TaskRow({ task, selected, onSelect, s, lang }: {
           </p>
         )}
         {status === 'errored' && (
-          <p className="num text-[11px] leading-4 break-all text-rose-400/90">
-            {task.error || s.genericError}
-          </p>
+          <>
+            <p className="num text-[11px] leading-4 break-all text-rose-400/90">
+              {task.error || s.genericError}
+            </p>
+            {isInstagramProfileUrl(taskUrl(task)) && (
+              <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-[11px] leading-4 text-amber-400">
+                {s.igProfileHint}
+              </p>
+            )}
+          </>
         )}
       </div>
     </div>
   )
-}
+}, (prev, next) =>
+  // only re-render the row whose own data changed, not the whole list
+  prev.task === next.task
+  && prev.selected === next.selected
+  && prev.onSelect === next.onSelect
+  && prev.s === next.s
+  && prev.lang === next.lang,
+)
 
 export default function TaskBoard() {
   const tasks = useAtomValue(activeDownloadsState)
@@ -308,6 +324,15 @@ export default function TaskBoard() {
       })
   }, [tasks, filter, query, sort])
 
+  const handleRowSelect = useCallback((id: string, checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+
   const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id))
 
   const toggleAll = () => {
@@ -316,6 +341,14 @@ export default function TaskBoard() {
       return new Set([...prev, ...visible.map((t) => t.id)])
     })
   }
+
+  const rowHandlers = useMemo(() => {
+    const map = new Map<string, (checked: boolean) => void>()
+    for (const t of tasks) {
+      map.set(t.id, (checked) => handleRowSelect(t.id, checked))
+    }
+    return map
+  }, [tasks, handleRowSelect])
 
   const selectedTasks = tasks.filter((t) => selected.has(t.id))
 
@@ -426,12 +459,7 @@ export default function TaskBoard() {
             s={s}
             lang={lang}
             selected={selected.has(task.id)}
-            onSelect={(checked) => setSelected((prev) => {
-              const next = new Set(prev)
-              if (checked) next.add(task.id)
-              else next.delete(task.id)
-              return next
-            })}
+            onSelect={rowHandlers.get(task.id)!}
           />
         ))}
       </div>

@@ -194,7 +194,49 @@ docker run -e JWT_SECRET="$(openssl rand -hex 32)" ...
 默认跟随浏览器语言（中文浏览器即全中文），顶栏与登录页都提供 中文/EN 切换；
 未迁移的旧页面继续使用原有 i18n 词条，读取的是同一个 `language` 设置。
 
-### 10. Frontend hygiene
+### 10. 性能与卡顿：为什么没有改用 gin
+
+先量后改，结论是**瓶颈不在 Go 后端，也不在路由框架**：
+
+| 实测项 | 结果 |
+|---|---|
+| `Store.All()` 1000 个任务 | 0.65 ms |
+| 2000 个任务快照 JSON 序列化 | 11 ms / 1.4 MB |
+| 首页 12s 连续观测（Playwright） | 60 fps、0 个 long task、320 DOM 节点 |
+
+换成 gin 只会替换 chi 的约 20 条路由，RPC 层用的是标准库 `net/rpc` 的 jsonrpc 编解码，
+拿不到任何收益，却要重写全部已验证的逻辑（参数白名单、快照、队列、认证、Twitch 监控…），
+所以**不做**整体重写。真正产生卡顿感的是前端的无谓重绘与空转轮询，已按以下方式修掉：
+
+- **快照指纹去重**：`SocketSubscriber` 每秒收到同一份任务列表时不再 `setDownloads`，
+  空闲时整个页面零重绘（之前每秒全量重渲染任务列表）；
+- **空闲降频**：所有任务都处于终态（完成/失败）时，轮询间隔自动放大到 5 倍（默认 1s → 5s）；
+  实测空闲 12 秒内 WebSocket 帧数从 12 降到 3；
+- **行级 memo**：`TaskRow` 用 `React.memo` + 稳定回调，只有真正变化的行才重渲染；
+- **减少同步写盘**：速度曲线每 2s 采样，但 `localStorage` 每 10s 才写一次；
+- **磁盘探测**：`freeSpace` 从 30s 改为 5 分钟一次，并区分"读取失败"（显示 `—`）与真实值。
+
+如果后续还需要更顺滑的体验，下一步是**服务端事件推送**（状态变化时主动推帧，彻底去掉轮询）
+加上任务列表虚拟滚动（几百条任务时）；这属于增量改造，不是换框架。
+
+### 11. 磁盘可用显示 1024.0 TiB
+
+`server/sys/fs.go` 的 `FreeSpace()` 丢掉了 `unix.Statfs` 的错误返回值：`download_path`
+写错或还没创建时，`stat` 结构体是零值/垃圾值，UI 便显示出一个离谱的数字。现在：
+statfs 失败会向上返回错误（前端显示 `—` 与"读取失败（检查 download_path）"），
+块大小为 0 时回退到 `Frsize`，并补充单元测试；`fmtBytes` 也扩展到 PiB/EiB，
+数值悬停可看到精确字节数（便于用 `df -h /downloads` 核对）。
+
+### 12. Instagram 主页链接为什么必然失败
+
+即使用最新版 yt-dlp（2026.12.12）也一样：`InstagramUserIE` 仍标着 `_WORKING = False`，
+`_parse_graphql()` 还在抓 `window._sharedData`，而 Instagram 早已从主页 HTML 移除该字段。
+这是上游问题，任何 Web UI 都修不了。现在控制台会：
+
+- 提交主页链接（`instagram.com/<user>/`）时先给出黄色警告；
+- 任务失败行额外显示可操作提示：改用单条帖子/短视频链接（`/p/…`、`/reel/…`，由另一个仍可用的提取器处理），并在「设置 → 站点 Cookies」填入已登录 cookies。
+
+### 13. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in

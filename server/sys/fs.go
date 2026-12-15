@@ -1,6 +1,7 @@
 package sys
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,11 +12,32 @@ import (
 
 // package containing fs related operation (unix only)
 
-// FreeSpace gets the available Bytes writable to download directory
+// FreeSpace gets the available Bytes writable to download directory.
+//
+// The statfs error used to be discarded: a wrong or not yet created
+// download_path silently produced a bogus number (which the UI then showed as
+// an absurd amount of free space) instead of reporting the failure.
 func FreeSpace() (uint64, error) {
+	path := config.Instance().Paths.DownloadPath
+	if path == "" {
+		path = "."
+	}
+
 	var stat unix.Statfs_t
-	unix.Statfs(config.Instance().Paths.DownloadPath, &stat)
-	return (stat.Bavail * uint64(stat.Bsize)), nil
+	if err := unix.Statfs(path, &stat); err != nil {
+		return 0, fmt.Errorf("statfs %s: %w", path, err)
+	}
+
+	bsize := uint64(stat.Bsize)
+	if bsize == 0 {
+		// some network filesystems only fill Frsize
+		bsize = uint64(stat.Frsize)
+	}
+	if bsize == 0 {
+		return 0, fmt.Errorf("statfs %s reported a zero block size", path)
+	}
+
+	return stat.Bavail * bsize, nil
 }
 
 // Build a directory tree started from the specified path using DFS.
