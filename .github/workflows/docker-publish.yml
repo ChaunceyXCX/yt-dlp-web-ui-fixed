@@ -36,13 +36,9 @@ jobs:
         # 2.10.0
         uses: docker/setup-buildx-action
 
-      - name: Login to Docker Hub (optional)
-        # skipped when the Docker Hub secrets are not configured (forks)
-        if: ${{ secrets.DOCKER_HUB_USERNAME != '' }}
-        uses: docker/login-action
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+      # Docker Hub login is optional and handled in the sign step below.
+      # Do NOT use `if: ${{ secrets.X != '' }}` here: secrets are not available
+      # in step-level if expressions and make the whole workflow fail to load.
       - name: Login to GHCR
         # 2.2.0
         uses: docker/login-action
@@ -56,9 +52,11 @@ jobs:
         # v4.6.0
         uses: docker/metadata-action
         with:
+          # GHCR only: Docker Hub requires DOCKER_HUB_* secrets that forks
+          # usually do not have. The dedicated docker.yml workflow covers the
+          # GHCR image as well.
           images: |
            ghcr.io/${{ github.repository }}
-           docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/yt-dlp-webui
           tags: |
             type=raw,value=v4
 
@@ -80,4 +78,6 @@ jobs:
         # against the sigstore community Fulcio instance.
         run: |
           cosign sign ghcr.io/${{ github.repository }}@${{ steps.build-and-push.outputs.digest }}
-          cosign sign docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/yt-dlp-webui@${{ steps.build-and-push.outputs.digest }}
+          if [ -n "${{ secrets.DOCKER_HUB_USERNAME }}" ]; then
+            cosign sign docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/yt-dlp-webui@${{ steps.build-and-push.outputs.digest }}
+          fi
