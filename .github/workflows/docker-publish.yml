@@ -40,12 +40,24 @@ jobs:
       # Do NOT use `if: ${{ secrets.X != '' }}` here: secrets are not available
       # in step-level if expressions and make the whole workflow fail to load.
       - name: Login to GHCR
-        # 2.2.0
         uses: docker/login-action
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub (only when credentials exist)
+        # secrets cannot be read in a step level `if:` (that makes the whole
+        # workflow fail to load), so do the check inside the shell instead
+        env:
+          DH_USER: ${{ secrets.DOCKER_HUB_USERNAME }}
+          DH_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
+        run: |
+          if [ -n "$DH_USER" ] && [ -n "$DH_PASSWORD" ]; then
+            echo "$DH_PASSWORD" | docker login --username "$DH_USER" --password-stdin
+          else
+            echo "Docker Hub credentials not configured, skipping"
+          fi
 
       - name: Generate Docker metadata
         id: meta
@@ -55,10 +67,8 @@ jobs:
           # GHCR only: Docker Hub requires DOCKER_HUB_* secrets that forks
           # usually do not have. The dedicated docker.yml workflow covers the
           # GHCR image as well.
-          images: |
-           ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=v4
+          images: ghcr.io/${{ github.repository }}
+          tags: type=raw,value=v4
 
       - name: Build and push Docker image
         id: build-and-push
