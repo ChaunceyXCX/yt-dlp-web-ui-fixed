@@ -8,8 +8,9 @@ ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
 WORKDIR /usr/src/yt-dlp-webui/frontend
 
-# dependency layer is cached until the manifest or the lockfile changes
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+# dependency layer is cached until the manifest or the lockfile changes;
+# pnpm-workspace.yaml carries the build-script allow list required by pnpm 12
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/ ./

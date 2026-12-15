@@ -1,3 +1,4 @@
+# pnpm >= 12 reads dependency settings from the workspace file.
+# esbuild needs its postinstall script to materialise the platform binary.
 allowBuilds:
-  '@swc/core': true
   esbuild: true
