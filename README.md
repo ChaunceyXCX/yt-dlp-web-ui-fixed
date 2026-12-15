@@ -144,7 +144,57 @@ logs the actual error instead of a bare "Failed updating yt-dlp".
 - 修复：`GET /api/v1/cookies` 在尚无 cookies 文件时返回 500（现返回空串 200）、cookies 路径返回绝对路径、`下载归档` 导航因 v4 后端路由被注释（404）而移除、统计曲线定时器被每次轮询重置导致永不采样；
 - 服务端不再把注入的 `-o` / `--cookies` 写回任务参数（否则任务从快照恢复时会报 `param -o not allowed`），并补充回归测试。
 
-### 7. Frontend hygiene
+### 7. 认证：账号密码与 OpenID（新增 `--hash-password`、`/auth/config`）
+
+**默认没有账号密码**：镜像默认 `authentication.require_auth: false`，打开页面即可使用，不需要登录。
+只有在 `config.yml` 里显式启用认证时才会出现登录页，账号密码由你自己设定（上游没有内置默认账号）。
+
+```yaml
+# /config/config.yml
+authentication:
+  require_auth: true
+  username: admin
+  password_hash: "$2a$10$..."   # 推荐：bcrypt 哈希
+  # password: my_plain_secret   # 可选：明文兜底（不推荐，仅自用内网）
+```
+
+生成 bcrypt 哈希（无需额外工具，二进制自带）：
+
+```sh
+docker run --rm ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest --hash-password '你的密码'
+# 本地：./yt-dlp-webui --hash-password '你的密码'
+```
+
+同时必须设置签名密钥，否则令牌可被伪造：
+
+```sh
+docker run -e JWT_SECRET="$(openssl rand -hex 32)" ...
+```
+
+**OpenID 是什么**：可选的第三方身份提供商登录（Authentik / Keycloak / Google / Authelia 等，基于 OpenID Connect）。
+未配置 `openid.use_openid` 时登录页**不再显示**该按钮（旧版按钮永远显示，点击后跳转到空授权地址）。
+新接口 `GET /auth/config`（公开）返回 `{require_auth, openid, has_password, has_plaintext_password}`，
+登录页据此决定显示什么，并在"已启用认证但未配置账号密码"时给出明确提示。
+
+### 8. 「创建任务没反应」的根因修复
+
+- **失败任务被前端过滤掉**：元数据获取失败的任务 `info.url` 为空，`SocketSubscriber` 的
+  `filter(f => !!f.info.url)` 让它**永远不显示**。现已取消该过滤；服务端在创建任务时即写入
+  `url`/`original_url`，快照新增 `url` 与 `error`（最后一条 yt-dlp 错误），任务列表直接显示失败原因并可一键重试。
+- **RPC 错误被静默吞掉**：`sendHTTP` 不检查 HTTP 状态与 JSON-RPC `error`，`download()` 也没有
+  `return` Promise，导致鉴权失败/参数被拒时界面毫无反应。现在统一抛错并弹出提示，
+  快捷下载逐条 `await` 并统计成功/失败条数。
+- **未登录时不再建立 RPC 连接**：WebSocket 握手 400 与跳转到错误页的问题已消除，
+  认证状态确认前不渲染需要鉴权的页面（避免 `/api/v1/version`、`/api/v1/template/all` 的 400 噪音）。
+
+### 9. 语言统一
+
+登录页过去是硬编码英文，其余页面跟随语言设置（默认英文），因此总是"半中半英"。
+现在控制台全部页面（外壳/首页/任务/设置/登录）共用同一语言源 `console/i18n.ts`，
+默认跟随浏览器语言（中文浏览器即全中文），顶栏与登录页都提供 中文/EN 切换；
+未迁移的旧页面继续使用原有 i18n 词条，读取的是同一个 `language` 设置。
+
+### 10. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in
@@ -259,30 +309,33 @@ docker run -d -p 3033:3033 \
 
 ```
 
-If you opt to add RPC authentication...
+If you opt to add authentication, write a `config.yml` in the `/config` volume
+(the v2 `--auth --user --pass` flags no longer exist):
+
 ```sh
+HASH=$(docker run --rm ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest --hash-password 'your_password')
+
+cat > ./config/config.yml <<EOF
+server:
+  port: 3033
+paths:
+  download_path: /downloads
+  local_database_path: /config
+authentication:
+  require_auth: true
+  username: admin
+  password_hash: "$HASH"
+EOF
+
 docker run -d \
     -p 3033:3033 \
-    -e JWT_SECRET randomsecret
+    -e JWT_SECRET="$(openssl rand -hex 32)" \
     -v /path/to/downloads:/downloads \
-    -v /path/for/config:/config \ # optional
-    marcobaobao/yt-dlp-webui \
-    --auth \
-    --user your_username \
-    --pass your_pass
+    -v /path/to/config:/config \
+    ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest
 ```
 
-If you wish for limiting the download queue size...
-
-e.g. limiting max 2 concurrent download.
-```sh
-docker run -d \
-    -p 3033:3033 \
-    -e JWT_SECRET randomsecret
-    -v /path/to/downloads:/downloads \
-    marcobaobao/yt-dlp-webui \
-    --qs 2
-```
+The queue size is configured with `server.queue_size` (or `APP_SERVER_QUEUE_SIZE=2`).
 
 ### Docker Compose
 ```yaml
@@ -325,126 +378,73 @@ yt-dlp-webui --conf /home/user/.config/yt-dlp-webui.conf
 ```
 
 ### Arguments
+
+v4 only takes two flags (the v2 flags `-auth -user -pass -out -qs ...` were removed
+upstream and are **not** recognised by this build — everything goes through the
+config file or the `APP_*` environment variables):
+
 ```sh
 Usage yt-dlp-webui:
-  -auth
-        Enable RPC authentication
   -conf string
         Config file path (default "./config.yml")
-  -db string
-        local database path (default "local.db")
-  -driver string
-        yt-dlp executable path (default "yt-dlp")
-  -fl
-        enable file based logging
-  -host string
-        Host where server will listen at (default "0.0.0.0")
-  -lf string
-        set log file location (default "yt-dlp-webui.log")
-  -out string
-        Where files will be saved (default ".")
-  -pass string
-        Password required for auth
-  -port int
-        Port where server will listen at (default 3033)
-  -qs int
-        Queue size (concurrent downloads) (default 2)
-  -session string
-        session file path (default ".")
-  -user string
-        Username required for auth
-  -web string
-        frontend web resources path
+  -hash-password string
+        Print a bcrypt hash for authentication.password_hash and exit
 ```
 
 ### Config file
-By running `yt-dlp-webui` in standalone mode you have the ability to also specify a config file.
-The config file **will overwrite what have been passed as cli argument**.
-With Docker, inside the mounted `/conf` volume inside there must be a file named `config.yml`.
+
+The config file **overwrites** the defaults. With Docker it lives in the mounted
+`/config` volume as `config.yml`.
 
 ```yaml
-# Simple configuration file for yt-dlp webui
+server:
+  host: 0.0.0.0            # default 0.0.0.0
+  port: 3033               # default 3033
+  queue_size: 4            # concurrent downloads, default = CPU count (min 2)
 
----
-# Host where server will listen at (default: "0.0.0.0")
-#host: 0.0.0.0
+paths:
+  download_path: /downloads          # where files are saved (default ".")
+  downloader_path: yt-dlp            # yt-dlp executable
+  local_database_path: /config       # bbolt db + cookies.txt live here
+  js_runtime_path: "deno:/usr/bin/deno"
 
-# Port where server will listen at (default: 3033)
-port: 8989
+logging:
+  enable_file_logging: false
+  log_path: yt-dlp-webui.log
 
-# Directory where downloaded files will be stored (default: ".")
-downloadPath: /home/ren/archive
+# Authentication is OFF by default: no username, no password, no login page.
+authentication:
+  require_auth: false
+  username: ""
+  password_hash: ""        # bcrypt, generate with --hash-password
+  password: ""             # optional plaintext fallback (not recommended)
 
-# [optional] Enable RPC authentication (requires username and password)
-require_auth: true
-username: my_username
-password: my_random_secret
+# Optional third party login (Authentik, Keycloak, Google, Authelia, ...)
+openid:
+  use_openid: false
+  provider_url: ""
+  client_id: ""
+  client_secret: ""
+  redirect_url: ""
+  email_whitelist: []
 
-# [optional] The download queue size (default: logical cpu cores)
-queue_size: 4 # min. 2
+frontend:
+  frontend_path: ""        # serve the UI from disk instead of the embedded build
 
-# [optional] Full path to the yt-dlp (default: "yt-dlp")
-#downloaderPath: /usr/local/bin/yt-dlp
+auto_archive: false
 
-# [optional] Enable file based logging with rotation (default: false)
-#enable_file_logging: false
-
-# [optional] Directory where the log file will be stored (default: ".")
-#log_path: .
-
-# [optional] Directory where the session database file will be stored (default: ".")
-#session_file_path: .
-
-# [optional] Path where the sqlite database will be created/opened (default: "./local.db")
-#local_database_path
-
-# [optional] Path where a custom frontend will be loaded (instead of the embedded one)
-#frontend_path: ./web/solid-frontend
+twitch:
+  client_id: ""
+  client_secret: ""
+  check_interval: 5m
 ```
 
-### Systemd integration
-By defining a service file in `/etc/systemd/system/yt-dlp-webui.service` yt-dlp webui can be launched as in background.
+Every key can also be set through an environment variable with the `APP_`
+prefix and `_` instead of `.`, e.g. `APP_SERVER_PORT=3033`,
+`APP_PATHS_DOWNLOAD_PATH=/downloads`,
+`APP_AUTHENTICATION_REQUIRE_AUTH=true`. `JWT_SECRET` (no prefix) signs the
+login tokens and must be set when authentication is enabled.
 
-```
-[Unit]
-Description=yt-dlp-webui service file
-After=network.target
-
-[Service]
-User=some_user
-ExecStart=/usr/local/bin/yt-dlp-webui --out /mnt/share/downloads --port 8100
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```shell
-systemctl enable yt-dlp-webui
-systemctl start yt-dlp-webui
-```
-It could be that yt-dlp-webui works correctly when started manually from the console, but with systemd, it does not see the yt-dlp executable, or has issues writing to the database file. One way to fix these issues could be as follows:
-```shell
-cd
-mkdir yt-dlp-webui-workingdir
-# optionally move the already existing database file there:
-mv local.db yt-dlp-webui-workingdir
-nano yt-dlp-webui-workingdir/my.conf
-```
-The config file format is described above; make sure to include the `downloaderPath` setting (the path can possibly be found by running `which yt-dlp`). For example, one could have:
-```
-downloadPath: /stuff/media
-downloaderPath: /home/your_user/.local/bin/yt-dlp
-log_path: /home/your_user/yt-dlp-webui-workingdir
-session_file_path: /home/your_user/yt-dlp-webui-workingdir
-```
-Adjust the Service section in the `/etc/systemd/system/yt-dlp-webui.service` file as follows:
-```
-[Service]
-User=your_user
-Group=your_user
-WorkingDirectory=/home/your_user/yt-dlp-webui-workingdir
-ExecStart=/usr/local/bin/yt-dlp-webui --conf /home/your_user/yt-dlp-webui-workingdir/my.conf
-```
 
 ## Manual installation
 ```sh

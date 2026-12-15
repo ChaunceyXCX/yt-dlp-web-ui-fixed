@@ -218,6 +218,7 @@ func newServer(c serverConfig) *http.Server {
 
 	// Authentication routes
 	r.Route("/auth", func(r chi.Router) {
+		r.Get("/config", user.Config)
 		r.Post("/login", user.Login)
 		r.Get("/logout", user.Logout)
 

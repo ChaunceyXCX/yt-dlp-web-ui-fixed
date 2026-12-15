@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/common"
@@ -44,6 +46,11 @@ type GenericDownloader struct {
 
 	logConsumer LogConsumer
 
+	// mu guards lastError, which is written by the stderr reader goroutine and
+	// read by Status() from the RPC/polling goroutines
+	mu        sync.Mutex
+	lastError string
+
 	// embedded
 	DownloaderBase
 }
@@ -57,6 +64,11 @@ func NewGenericDownload(url string, params []string) Downloader {
 	g.URL = url
 	g.Params = params
 	g.Completed = false
+	// seed the metadata so that a task whose metadata fetch fails (offline,
+	// broken extractor, missing cookies) is still listed with its url
+	g.Metadata.URL = url
+	g.Metadata.OriginalURL = url
+	g.Metadata.CreatedAt = time.Now()
 
 	return g
 }
@@ -208,7 +220,7 @@ func (g *GenericDownloader) Start() error {
 	go consumeLogs(ctx, logs, g.logConsumer, g)
 
 	go func() {
-		err := printYtDlpErrors(stderr, g.Id, g.URL)
+		err := printYtDlpErrors(stderr, g.Id, g.URL, g.setLastError)
 		if err != nil {
 			stop()
 		}
@@ -244,14 +256,42 @@ func (g *GenericDownloader) Stop() error {
 	return nil
 }
 
+// setLastError keeps the most relevant yt-dlp error line for the UI: an
+// explicit "ERROR:" line wins over the trailing warnings.
+func (g *GenericDownloader) setLastError(line string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if strings.Contains(line, "ERROR:") || !strings.Contains(g.lastError, "ERROR:") {
+		g.lastError = line
+	}
+}
+
+func (g *GenericDownloader) LastError() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lastError
+}
+
 func (g *GenericDownloader) Status() internal.ProcessSnapshot {
+	g.mu.Lock()
+	lastError := g.lastError
+	g.mu.Unlock()
+
+	info := g.Metadata
+	if info.URL == "" {
+		info.URL = g.URL
+	}
+
 	return internal.ProcessSnapshot{
 		Id:             g.Id,
-		Info:           g.Metadata,
+		Info:           info,
 		Progress:       g.progress,
 		Output:         g.output,
 		Params:         g.Params,
 		DownloaderName: "generic",
+		URL:            g.URL,
+		Error:          lastError,
 	}
 }
 
@@ -261,7 +301,15 @@ func (g *GenericDownloader) SetOutput(o internal.DownloadOutput)     { g.output 
 func (g *GenericDownloader) SetProgress(p internal.DownloadProgress) { g.progress = p }
 
 func (g *GenericDownloader) SetMetadata(fetcher func(url string) (*common.DownloadMetadata, error)) {
-	g.FetchMetadata(fetcher)
+	g.FetchMetadata(func(url string) (*common.DownloadMetadata, error) {
+		meta, err := fetcher(url)
+		if err != nil {
+			// surface the metadata failure in the task list, it is the most
+			// common reason for a task that never starts
+			g.setLastError(err.Error())
+		}
+		return meta, err
+	})
 }
 
 func (g *GenericDownloader) SetPending(p bool) {
@@ -279,7 +327,10 @@ func (g *GenericDownloader) RestoreFromSnapshot(snap *internal.ProcessSnapshot) 
 	s := *snap
 
 	g.Id = s.Id
-	g.URL = s.Info.URL
+	g.URL = s.URL
+	if g.URL == "" {
+		g.URL = s.Info.URL
+	}
 	g.Metadata = s.Info
 	g.progress = s.Progress
 	g.output = s.Output

@@ -26,6 +26,17 @@ export const statusLabel: Record<TaskStatus, string> = {
   live: '直播',
 }
 
+export const statusLabelEn: Record<TaskStatus, string> = {
+  pending: 'Queued',
+  downloading: 'Downloading',
+  completed: 'Completed',
+  errored: 'Failed',
+  live: 'Live',
+}
+
+export const statusText = (status: TaskStatus, lang: 'zh' | 'en'): string =>
+  lang === 'zh' ? statusLabel[status] : statusLabelEn[status]
+
 export const statusTone: Record<TaskStatus, 'idle' | 'active' | 'ok' | 'err' | 'warn'> = {
   pending: 'idle',
   downloading: 'active',

@@ -5,23 +5,117 @@ import { activeDownloadsState } from '../atoms/downloads'
 import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { RPCResult } from '../types'
-import { fmtEta, fmtSpeed, hostOf, percentNumber, statusLabel, statusTone, taskStatus, type TaskStatus } from './data'
+import { fmtEta, fmtSpeed, hostOf, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
+import { useConsoleLang } from './i18n'
 import { Badge, Button, EmptyState, Panel, ProgressBar, Select, TextInput, cx } from './ui'
 
 type Filter = 'all' | 'active' | 'completed' | 'errored'
 type Sort = 'recent' | 'progress' | 'speed' | 'status'
 
-const filterTabs: Array<{ key: Filter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'active', label: '进行中' },
-  { key: 'completed', label: '已完成' },
-  { key: 'errored', label: '失败' },
-]
+const strings = {
+  zh: {
+    filterAll: '全部',
+    filterActive: '进行中',
+    filterCompleted: '已完成',
+    filterErrored: '失败',
+    search: '搜索标题或链接…',
+    sortRecent: '最新优先',
+    sortProgress: '按进度',
+    sortSpeed: '按速度',
+    sortStatus: '按状态',
+    selected: (n: number) => `已选 ${n} 项`,
+    retryFailed: '重试失败',
+    stop: '停止',
+    remove: '移除',
+    deselect: '取消选择',
+    selectAll: '全选当前列表',
+    records: (n: number) => `${n} 条记录`,
+    clearCompleted: '清理已完成',
+    noPreview: '无预览',
+    fetchingMetadata: '获取元数据中…',
+    waiting: '等待中',
+    retryTitle: '重试',
+    stopTitle: '停止',
+    removeTitle: '从列表移除',
+    selectTask: '选择任务',
+    deselectTask: '取消选择',
+    noRetryUrl: '该任务没有可重试的链接',
+    requeued: '已重新加入下载队列',
+    retryFailedMsg: (e: string) => `重试失败：${e}`,
+    removeFailedMsg: (e: string) => `移除失败：${e}`,
+    stopFailedMsg: (e: string) => `停止失败：${e}`,
+    missingUrl: '缺少链接',
+    nothingToDo: '当前选择没有可执行该操作的任务',
+    batchDone: (label: string, n: number) => `已对 ${n} 个任务执行${label}`,
+    batchPartial: (label: string, n: number) => `${label}完成，${n} 个任务操作失败`,
+    labelRetry: '重试',
+    labelStop: '停止',
+    labelRemove: '移除',
+    cleared: '已清理所有已完成任务',
+    clearFailedMsg: (e: string) => `清理失败：${e}`,
+    emptyTitle: '队列空空如也',
+    emptyHint: '在上方粘贴链接即可开始。任务进度、速度与失败原因都会实时显示在这里。',
+    noMatchTitle: '没有匹配的任务',
+    noMatchHint: '试试切换状态过滤，或清空搜索关键字。',
+    genericError: '下载失败：请查看「运行日志」定位原因（常见为链接失效、需要登录 cookies 或提取器暂不支持）。',
+  },
+  en: {
+    filterAll: 'All',
+    filterActive: 'Active',
+    filterCompleted: 'Completed',
+    filterErrored: 'Failed',
+    search: 'Search title or url…',
+    sortRecent: 'Newest first',
+    sortProgress: 'By progress',
+    sortSpeed: 'By speed',
+    sortStatus: 'By status',
+    selected: (n: number) => `${n} selected`,
+    retryFailed: 'Retry failed',
+    stop: 'Stop',
+    remove: 'Remove',
+    deselect: 'Clear selection',
+    selectAll: 'Select all in view',
+    records: (n: number) => `${n} tasks`,
+    clearCompleted: 'Clear completed',
+    noPreview: 'no preview',
+    fetchingMetadata: 'fetching metadata…',
+    waiting: 'waiting',
+    retryTitle: 'Retry',
+    stopTitle: 'Stop',
+    removeTitle: 'Remove from the list',
+    selectTask: 'Select task',
+    deselectTask: 'Deselect',
+    noRetryUrl: 'This task has no url to retry',
+    requeued: 'Re-added to the download queue',
+    retryFailedMsg: (e: string) => `Retry failed: ${e}`,
+    removeFailedMsg: (e: string) => `Remove failed: ${e}`,
+    stopFailedMsg: (e: string) => `Stop failed: ${e}`,
+    missingUrl: 'missing url',
+    nothingToDo: 'No selected task can run this action',
+    batchDone: (label: string, n: number) => `${label} applied to ${n} tasks`,
+    batchPartial: (label: string, n: number) => `${label} done, ${n} tasks failed`,
+    labelRetry: 'Retry',
+    labelStop: 'Stop',
+    labelRemove: 'Remove',
+    cleared: 'All completed tasks cleared',
+    clearFailedMsg: (e: string) => `Clear failed: ${e}`,
+    emptyTitle: 'The queue is empty',
+    emptyHint: 'Paste a link above to start. Progress, speed and failure reasons show up here in real time.',
+    noMatchTitle: 'No matching task',
+    noMatchHint: 'Try another status filter or clear the search box.',
+    genericError: 'Download failed: check the Logs page (expired link, missing cookies or an unsupported extractor are the usual causes).',
+  },
+} as const
+
+type S = typeof strings.zh
 
 const isActive = (t: RPCResult) => {
   const s = taskStatus(t)
   return s === 'downloading' || s === 'pending'
 }
+
+/** the task url, present even when the metadata fetch failed */
+const taskUrl = (task: RPCResult): string => task.url || task.info.url || ''
 
 /** rebuild a CLI string from the stored argv of a previous task */
 const retryArgs = (task: RPCResult): string => {
@@ -41,19 +135,33 @@ const retryArgs = (task: RPCResult): string => {
   return args.join(' ')
 }
 
-function TaskRow({ task, selected, onSelect }: {
+const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+function TaskRow({ task, selected, onSelect, s, lang }: {
   task: RPCResult
   selected: boolean
   onSelect: (checked: boolean) => void
+  s: S
+  lang: 'zh' | 'en'
 }) {
   const { client } = useRPC()
   const { pushMessage } = useToast()
   const status = taskStatus(task)
   const percent = percentNumber(task.progress.percentage)
 
-  const retry = () => {
-    client.download({ url: task.info.url, args: retryArgs(task) })
-    pushMessage('已重新加入下载队列', 'success')
+  const retry = async () => {
+    const url = taskUrl(task)
+    if (!url) {
+      pushMessage(s.noRetryUrl, 'warning')
+      return
+    }
+
+    try {
+      await client.download({ url, args: retryArgs(task) })
+      pushMessage(s.requeued, 'success')
+    } catch (e) {
+      pushMessage(s.retryFailedMsg(errorMessage(e)), 'error')
+    }
   }
 
   return (
@@ -62,7 +170,7 @@ function TaskRow({ task, selected, onSelect }: {
         <button
           onClick={() => onSelect(!selected)}
           className="cursor-pointer text-ink-400 hover:text-pulse-300"
-          aria-label={selected ? '取消选择' : '选择任务'}
+          aria-label={selected ? s.deselectTask : s.selectTask}
         >
           {selected ? <CheckSquare size={16} className="text-pulse-400" /> : <Square size={16} />}
         </button>
@@ -77,19 +185,19 @@ function TaskRow({ task, selected, onSelect }: {
         />
       ) : (
         <div className="hidden h-14 w-24 shrink-0 items-center justify-center rounded-lg border border-ink-700 bg-ink-800 text-[10px] text-ink-500 sm:flex">
-          无预览
+          {s.noPreview}
         </div>
       )}
 
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="truncate text-[13px] font-medium text-ink-100" title={task.info.title || task.info.url}>
-              {task.info.title || task.info.url || '获取元数据中…'}
+            <p className="truncate text-[13px] font-medium text-ink-100" title={task.info.title || taskUrl(task)}>
+              {task.info.title || taskUrl(task) || s.fetchingMetadata}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-400">
-              <Badge tone={statusTone[status]}>{statusLabel[status]}</Badge>
-              <span className="num">{hostOf(task.info.url)}</span>
+              <Badge tone={statusTone[status]}>{statusText(status, lang)}</Badge>
+              <span className="num">{hostOf(taskUrl(task))}</span>
               {task.info.resolution && <span className="num">{task.info.resolution}</span>}
               {status === 'downloading' && (
                 <span className="num text-pulse-300">{fmtSpeed(task.progress.speed)} · ETA {fmtEta(task.progress.eta)}</span>
@@ -99,16 +207,26 @@ function TaskRow({ task, selected, onSelect }: {
 
           <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
             {(status === 'errored' || status === 'completed') && (
-              <Button variant="ghost" className="px-2" title="重试" onClick={retry}>
+              <Button variant="ghost" className="px-2" title={s.retryTitle} onClick={() => void retry()}>
                 <RotateCcw size={14} />
               </Button>
             )}
             {isActive(task) && (
-              <Button variant="ghost" className="px-2" title="停止" onClick={() => client.kill(task.id)}>
+              <Button
+                variant="ghost"
+                className="px-2"
+                title={s.stopTitle}
+                onClick={() => void client.kill(task.id).catch((e: Error) => pushMessage(s.stopFailedMsg(e.message), 'error'))}
+              >
                 <Ban size={14} />
               </Button>
             )}
-            <Button variant="ghost" className="px-2 hover:text-rose-400" title="从列表移除" onClick={() => client.clear(task.id)}>
+            <Button
+              variant="ghost"
+              className="px-2 hover:text-rose-400"
+              title={s.removeTitle}
+              onClick={() => void client.clear(task.id).catch((e: Error) => pushMessage(s.removeFailedMsg(e.message), 'error'))}
+            >
               <Trash2 size={14} />
             </Button>
           </div>
@@ -118,7 +236,7 @@ function TaskRow({ task, selected, onSelect }: {
           <div className="flex items-center gap-3">
             <ProgressBar value={status === 'pending' ? 0 : percent} indeterminate={status === 'pending'} />
             <span className="num w-14 shrink-0 text-right text-[11px] text-ink-300">
-              {status === 'pending' ? '等待中' : `${percent.toFixed(1)}%`}
+              {status === 'pending' ? s.waiting : `${percent.toFixed(1)}%`}
             </span>
           </div>
         )}
@@ -129,8 +247,8 @@ function TaskRow({ task, selected, onSelect }: {
           </p>
         )}
         {status === 'errored' && (
-          <p className="text-[11px] text-rose-400/90">
-            下载失败：请查看「日志」页定位原因，常见为链接失效、需要登录 cookies 或提取器暂不支持。
+          <p className="num text-[11px] leading-4 break-all text-rose-400/90">
+            {task.error || s.genericError}
           </p>
         )}
       </div>
@@ -142,11 +260,20 @@ export default function TaskBoard() {
   const tasks = useAtomValue(activeDownloadsState)
   const { client } = useRPC()
   const { pushMessage } = useToast()
+  const lang = useConsoleLang()
+  const s = strings[lang] as S
 
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('recent')
   const [selected, setSelected] = useState<Set<string>>(new Set())
+
+  const filterTabs: Array<{ key: Filter; label: string }> = [
+    { key: 'all', label: s.filterAll },
+    { key: 'active', label: s.filterActive },
+    { key: 'completed', label: s.filterCompleted },
+    { key: 'errored', label: s.filterErrored },
+  ]
 
   const counts = useMemo(() => ({
     all: tasks.length,
@@ -166,7 +293,7 @@ export default function TaskBoard() {
         if (filter === 'errored') return taskStatus(t) === 'errored'
         return true
       })
-      .filter((t) => !q || `${t.info.title} ${t.info.url}`.toLowerCase().includes(q))
+      .filter((t) => !q || `${t.info.title} ${taskUrl(t)}`.toLowerCase().includes(q))
       .sort((a, b) => {
         switch (sort) {
           case 'progress':
@@ -192,7 +319,7 @@ export default function TaskBoard() {
 
   const selectedTasks = tasks.filter((t) => selected.has(t.id))
 
-  const batch = (action: 'retry' | 'clear' | 'kill') => {
+  const batch = async (action: 'retry' | 'clear' | 'kill') => {
     const targets = action === 'retry'
       ? selectedTasks.filter((t) => taskStatus(t) === 'errored')
       : action === 'kill'
@@ -200,17 +327,28 @@ export default function TaskBoard() {
         : selectedTasks
 
     if (targets.length === 0) {
-      pushMessage('当前选择没有可执行该操作的任务', 'info')
+      pushMessage(s.nothingToDo, 'info')
       return
     }
 
+    let failed = 0
+
     for (const t of targets) {
-      if (action === 'retry') client.download({ url: t.info.url, args: retryArgs(t) })
-      if (action === 'clear') client.clear(t.id)
-      if (action === 'kill') client.kill(t.id)
+      try {
+        if (action === 'retry') {
+          const url = taskUrl(t)
+          if (!url) throw new Error(s.missingUrl)
+          await client.download({ url, args: retryArgs(t) })
+        }
+        if (action === 'clear') await client.clear(t.id)
+        if (action === 'kill') await client.kill(t.id)
+      } catch {
+        failed++
+      }
     }
 
-    pushMessage(`已对 ${targets.length} 个任务执行${action === 'retry' ? '重试' : action === 'kill' ? '停止' : '移除'}`, 'success')
+    const label = action === 'retry' ? s.labelRetry : action === 'kill' ? s.labelStop : s.labelRemove
+    pushMessage(failed > 0 ? s.batchPartial(label, failed) : s.batchDone(label, targets.length), failed > 0 ? 'warning' : 'success')
     setSelected(new Set())
   }
 
@@ -238,7 +376,7 @@ export default function TaskBoard() {
           <TextInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索标题或链接…"
+            placeholder={s.search}
             className="py-1.5 pl-8 text-[12px]"
           />
         </div>
@@ -246,28 +384,28 @@ export default function TaskBoard() {
         <div className="flex items-center gap-1.5 text-ink-400">
           <ArrowDownWideNarrow size={13} />
           <Select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-            <option value="recent">最新优先</option>
-            <option value="progress">按进度</option>
-            <option value="speed">按速度</option>
-            <option value="status">按状态</option>
+            <option value="recent">{s.sortRecent}</option>
+            <option value="progress">{s.sortProgress}</option>
+            <option value="speed">{s.sortSpeed}</option>
+            <option value="status">{s.sortStatus}</option>
           </Select>
         </div>
       </div>
 
       {selected.size > 0 && (
         <div className="animate-rise flex flex-wrap items-center gap-2 border-b border-pulse-500/20 bg-pulse-500/[0.06] px-4 py-2">
-          <span className="num text-[12px] text-pulse-300">已选 {selected.size} 项</span>
-          <Button variant="outline" className="py-1 text-[12px]" onClick={() => batch('retry')}>
-            <RotateCcw size={12} /> 重试失败
+          <span className="num text-[12px] text-pulse-300">{s.selected(selected.size)}</span>
+          <Button variant="outline" className="py-1 text-[12px]" onClick={() => void batch('retry')}>
+            <RotateCcw size={12} /> {s.retryFailed}
           </Button>
-          <Button variant="outline" className="py-1 text-[12px]" onClick={() => batch('kill')}>
-            <XOctagon size={12} /> 停止
+          <Button variant="outline" className="py-1 text-[12px]" onClick={() => void batch('kill')}>
+            <XOctagon size={12} /> {s.stop}
           </Button>
-          <Button variant="danger" className="py-1 text-[12px]" onClick={() => batch('clear')}>
-            <Trash2 size={12} /> 移除
+          <Button variant="danger" className="py-1 text-[12px]" onClick={() => void batch('clear')}>
+            <Trash2 size={12} /> {s.remove}
           </Button>
           <Button variant="ghost" className="ml-auto py-1 text-[12px]" onClick={() => setSelected(new Set())}>
-            取消选择
+            {s.deselect}
           </Button>
         </div>
       )}
@@ -275,9 +413,9 @@ export default function TaskBoard() {
       <div className="flex items-center gap-2 border-b border-ink-700/40 px-4 py-1.5 text-[11px] text-ink-500">
         <button onClick={toggleAll} className="flex cursor-pointer items-center gap-1.5 hover:text-ink-200">
           {allVisibleSelected ? <CheckSquare size={13} className="text-pulse-400" /> : <Square size={13} />}
-          全选当前列表
+          {s.selectAll}
         </button>
-        <span className="ml-auto num">{visible.length} 条记录</span>
+        <span className="ml-auto num">{s.records(visible.length)}</span>
       </div>
 
       <div className="divide-y divide-ink-700/40">
@@ -285,6 +423,8 @@ export default function TaskBoard() {
           <TaskRow
             key={task.id}
             task={task}
+            s={s}
+            lang={lang}
             selected={selected.has(task.id)}
             onSelect={(checked) => setSelected((prev) => {
               const next = new Set(prev)
@@ -298,10 +438,8 @@ export default function TaskBoard() {
 
       {visible.length === 0 && (
         <EmptyState
-          title={tasks.length === 0 ? '队列空空如也' : '没有匹配的任务'}
-          hint={tasks.length === 0
-            ? '在上方粘贴链接即可开始。任务进度、速度与失败原因都会实时显示在这里。'
-            : '试试切换状态过滤，或清空搜索关键字。'}
+          title={tasks.length === 0 ? s.emptyTitle : s.noMatchTitle}
+          hint={tasks.length === 0 ? s.emptyHint : s.noMatchHint}
         />
       )}
 
@@ -312,15 +450,14 @@ export default function TaskBoard() {
             className="text-[12px]"
             onClick={() => {
               client.clearCompleted()
-              pushMessage('已清理所有已完成任务', 'success')
+                ?.then(() => pushMessage(s.cleared, 'success'))
+                .catch((e: Error) => pushMessage(s.clearFailedMsg(e.message), 'error'))
             }}
           >
-            清理已完成
+            {s.clearCompleted}
           </Button>
         </div>
       )}
     </Panel>
   )
 }
-
-// re-exported for the shell's status light

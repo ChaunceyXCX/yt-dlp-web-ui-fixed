@@ -23,6 +23,11 @@ type OAuth2SuccessResponse struct {
 // var cookieMaxAge = int(time.Hour * 24 * 30) XXX: overflows on 32 bit architectures.
 
 func Login(w http.ResponseWriter, r *http.Request) {
+	if !config.Instance().OpenId.UseOpenId {
+		http.Error(w, "OpenID is not configured on this server (openid.use_openid)", http.StatusNotFound)
+		return
+	}
+
 	state := uuid.NewString()
 
 	nonceBytes := make([]byte, 16)

@@ -49,13 +49,14 @@ const SocketSubscriber: React.FC<Props> = () => {
       if (!Array.isArray(event.result)) { return }
 
       if (event.result) {
+        // tasks whose metadata fetch failed carry an empty info.url: they must
+        // still be listed (with their url and error), otherwise a failed
+        // download is completely invisible in the UI
         return setDownloads(
-          O.of(event.result
-            .filter(f => !!f.info.url).sort((a, b) => datetimeCompareFunc(
-              b.info.created_at,
-              a.info.created_at,
-            )),
-          )
+          O.of([...event.result].sort((a, b) => datetimeCompareFunc(
+            b.info.created_at,
+            a.info.created_at,
+          ))),
         )
       }
       setDownloads(O.none)

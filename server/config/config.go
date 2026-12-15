@@ -41,6 +41,15 @@ type AuthConfig struct {
 	RequireAuth  bool   `mapstructure:"require_auth"`
 	Username     string `mapstructure:"username"`
 	PasswordHash string `mapstructure:"password_hash"`
+	// Password is a plaintext fallback for self hosted setups that do not want
+	// to deal with bcrypt hashes. password_hash takes precedence when set.
+	Password string `mapstructure:"password"`
+}
+
+// HasCredentials reports whether a login is actually possible with the current
+// configuration.
+func (a AuthConfig) HasCredentials() bool {
+	return a.Username != "" && (a.PasswordHash != "" || a.Password != "")
 }
 
 type OpenIdConfig struct {

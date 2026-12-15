@@ -4,7 +4,45 @@ import { useEffect, useRef, useState } from 'react'
 import { activeDownloadsState } from '../atoms/downloads'
 import { useRPC } from '../hooks/useRPC'
 import { fmtBytes, fmtSpeed, pushSpeedSample, speedHistoryState, taskStatus, totalSpeed } from './data'
+import { useConsoleLang } from './i18n'
 import { Sparkline } from './ui'
+
+const strings = {
+  zh: {
+    total: '任务总数',
+    queued: (n: number) => `${n} 个排队中`,
+    running: '正在下载',
+    transferring: '实时传输中',
+    idle: '队列空闲',
+    done: '已完成',
+    successRate: (r: string) => `成功率 ${r}`,
+    failed: '失败',
+    canRetry: '可批量重试',
+    noFailed: '没有失败任务',
+    disk: '磁盘可用',
+    diskSub: '下载目录所在分区',
+    speed: '聚合速度',
+    samples: (n: number) => `最近 ${n} 次采样 · 每 2 秒`,
+  },
+  en: {
+    total: 'Tasks',
+    queued: (n: number) => `${n} queued`,
+    running: 'Downloading',
+    transferring: 'transferring',
+    idle: 'queue idle',
+    done: 'Completed',
+    successRate: (r: string) => `success ${r}`,
+    failed: 'Failed',
+    canRetry: 'batch retry available',
+    noFailed: 'no failures',
+    disk: 'Free disk',
+    diskSub: 'download volume',
+    speed: 'Aggregate speed',
+    samples: (n: number) => `last ${n} samples · every 2s`,
+  },
+} as const
+
+type S = typeof strings.zh
 
 function Stat({ icon, label, value, sub, tone = 'text-ink-100' }: {
   icon: React.ReactNode
@@ -30,6 +68,8 @@ export default function StatsBar() {
   const [history, setHistory] = useAtom(speedHistoryState)
   const { client } = useRPC()
   const [freeSpace, setFreeSpace] = useState<number>()
+  const lang = useConsoleLang()
+  const s = strings[lang] as S
 
   const running = tasks.filter((t) => taskStatus(t) === 'downloading').length
   const queued = tasks.filter((t) => taskStatus(t) === 'pending').length
@@ -72,23 +112,23 @@ export default function StatsBar() {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_320px]">
       <div className="panel grid grid-cols-2 divide-ink-700/60 sm:grid-cols-3 xl:grid-cols-5 xl:divide-x">
-        <Stat icon={<ListVideo size={17} />} label="任务总数" value={String(tasks.length)} sub={`${queued} 个排队中`} />
-        <Stat icon={<Activity size={17} />} label="正在下载" value={String(running)} tone={running > 0 ? 'text-pulse-300' : undefined} sub={running > 0 ? '实时传输中' : '队列空闲'} />
-        <Stat icon={<CheckCircle2 size={17} />} label="已完成" value={String(done)} tone="text-mint-400" sub={`成功率 ${successRate}`} />
-        <Stat icon={<OctagonAlert size={17} />} label="失败" value={String(failed)} tone={failed > 0 ? 'text-rose-400' : undefined} sub={failed > 0 ? '可批量重试' : '没有失败任务'} />
-        <Stat icon={<HardDrive size={17} />} label="磁盘可用" value={freeSpace === undefined ? '…' : fmtBytes(freeSpace)} sub="下载目录所在分区" />
+        <Stat icon={<ListVideo size={17} />} label={s.total} value={String(tasks.length)} sub={s.queued(queued)} />
+        <Stat icon={<Activity size={17} />} label={s.running} value={String(running)} tone={running > 0 ? 'text-pulse-300' : undefined} sub={running > 0 ? s.transferring : s.idle} />
+        <Stat icon={<CheckCircle2 size={17} />} label={s.done} value={String(done)} tone="text-mint-400" sub={s.successRate(successRate)} />
+        <Stat icon={<OctagonAlert size={17} />} label={s.failed} value={String(failed)} tone={failed > 0 ? 'text-rose-400' : undefined} sub={failed > 0 ? s.canRetry : s.noFailed} />
+        <Stat icon={<HardDrive size={17} />} label={s.disk} value={freeSpace === undefined ? '…' : fmtBytes(freeSpace)} sub={s.diskSub} />
       </div>
 
       <div className="panel relative overflow-hidden px-5 py-4">
         <div className="flex items-start justify-between">
           <div>
-            <p className="text-[11px] tracking-[0.12em] text-ink-400 uppercase">聚合速度</p>
+            <p className="text-[11px] tracking-[0.12em] text-ink-400 uppercase">{s.speed}</p>
             <p className="num mt-0.5 text-2xl leading-8 font-semibold text-pulse-300">{fmtSpeed(speed)}</p>
           </div>
           <Gauge size={18} className="text-ink-400" />
         </div>
         <Sparkline points={history} className="mt-2 h-11 w-full" />
-        <p className="mt-1 text-[11px] text-ink-500">最近 {history.length} 次采样 · 每 2 秒</p>
+        <p className="mt-1 text-[11px] text-ink-500">{s.samples(history.length)}</p>
       </div>
     </div>
   )

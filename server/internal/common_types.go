@@ -40,6 +40,11 @@ type ProcessSnapshot struct {
 	Output         DownloadOutput          `json:"output"`
 	Params         []string                `json:"params"`
 	DownloaderName string                  `json:"downloader_name"`
+	// URL is always populated, even when the metadata fetch failed: the UI must
+	// be able to list (and retry) a task whose info is still empty
+	URL string `json:"url"`
+	// Error is the last relevant yt-dlp error line, shown in the task list
+	Error string `json:"error,omitempty"`
 }
 
 // struct representing the current status of the memoryDB

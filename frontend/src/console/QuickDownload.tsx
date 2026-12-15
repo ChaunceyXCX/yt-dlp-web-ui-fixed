@@ -9,9 +9,73 @@ import { useRPC } from '../hooks/useRPC'
 import type { CustomTemplate, DLFormat, DLMetadata } from '../types'
 import { toFormatArgs } from '../utils'
 import { fmtBytes } from './data'
+import { useConsoleLang } from './i18n'
 import { Badge, Button, Panel, Select, Spinner, TextInput, cx } from './ui'
 
-function TemplatePicker({ onPick }: { onPick: (tpl: CustomTemplate) => void }) {
+const strings = {
+  zh: {
+    applyTemplate: '套用已保存的参数模板',
+    pickTemplate: '套用模板…',
+    unknownSize: '未知大小',
+    best: '最佳（单文件）',
+    unspecified: '不指定',
+    videoTrack: '视频轨',
+    audioTrack: '音频轨',
+    auto: '自动',
+    needUrl: '请先粘贴一个或多个下载链接',
+    submitFailed: (e: string) => `提交失败：${e}`,
+    submitted: (n: number) => `已提交 ${n} 个下载任务`,
+    clipboardEmpty: '剪贴板里没有内容',
+    clipboardDenied: '浏览器拒绝了剪贴板读取，请直接 Ctrl+V 粘贴',
+    needUrlForFormats: '先输入一个链接再解析格式',
+    playlistFormats: '播放列表不支持逐格式选择，将按默认策略下载',
+    formatsFailed: '格式解析失败，请检查链接或 cookies',
+    title: '新建下载',
+    batchBadge: '支持批量 · 每行一个链接',
+    placeholder: '粘贴视频 / 帖子 / 播放列表链接，支持多行批量…',
+    clear: '清空',
+    start: (n: number) => (n > 1 ? `开始下载（${n} 个）` : '开始下载'),
+    paste: '从剪贴板粘贴',
+    resolve: '解析格式',
+    shortcut: '⌘/Ctrl + Enter 快速提交',
+    advanced: '高级参数',
+    argsLabel: 'yt-dlp 参数（已做安全校验与引号解析）',
+    filenameLabel: '文件名模板',
+  },
+  en: {
+    applyTemplate: 'Apply a saved argument template',
+    pickTemplate: 'Apply template…',
+    unknownSize: 'unknown size',
+    best: 'Best (single file)',
+    unspecified: 'Not set',
+    videoTrack: 'Video track',
+    audioTrack: 'Audio track',
+    auto: 'Auto',
+    needUrl: 'Paste one or more links first',
+    submitFailed: (e: string) => `Submit failed: ${e}`,
+    submitted: (n: number) => `${n} download task(s) submitted`,
+    clipboardEmpty: 'The clipboard is empty',
+    clipboardDenied: 'The browser denied clipboard access, paste with Ctrl+V instead',
+    needUrlForFormats: 'Enter a link before resolving formats',
+    playlistFormats: 'Per format selection is not supported for playlists, using the default strategy',
+    formatsFailed: 'Could not resolve formats, check the link or your cookies',
+    title: 'New download',
+    batchBadge: 'batch · one link per line',
+    placeholder: 'Paste video / post / playlist links, multiple lines supported…',
+    clear: 'Clear',
+    start: (n: number) => (n > 1 ? `Start (${n})` : 'Start download'),
+    paste: 'Paste from clipboard',
+    resolve: 'Resolve formats',
+    shortcut: '⌘/Ctrl + Enter to submit',
+    advanced: 'Advanced',
+    argsLabel: 'yt-dlp arguments (validated, quotes are parsed)',
+    filenameLabel: 'Filename template',
+  },
+} as const
+
+type S = typeof strings.zh
+
+function TemplatePicker({ onPick, s }: { onPick: (tpl: CustomTemplate) => void; s: S }) {
   const templates = useAtomValue(savedTemplatesState)
   if (templates.length === 0) return null
 
@@ -22,9 +86,9 @@ function TemplatePicker({ onPick }: { onPick: (tpl: CustomTemplate) => void }) {
         const tpl = templates.find((t) => t.id === e.target.value)
         if (tpl) onPick(tpl)
       }}
-      title="套用已保存的参数模板"
+      title={s.applyTemplate}
     >
-      <option value="">套用模板…</option>
+      <option value="">{s.pickTemplate}</option>
       {templates.map((t) => (
         <option key={t.id} value={t.id}>{t.name}</option>
       ))}
@@ -32,8 +96,9 @@ function TemplatePicker({ onPick }: { onPick: (tpl: CustomTemplate) => void }) {
   )
 }
 
-function FormatPicker({ formats, video, audio, best, onVideo, onAudio, onBest }: {
+function FormatPicker({ formats, video, audio, best, onVideo, onAudio, onBest, s }: {
   formats: DLMetadata
+  s: S
   video: string
   audio: string
   best: string
@@ -51,28 +116,28 @@ function FormatPicker({ formats, video, audio, best, onVideo, onAudio, onBest }:
   )
 
   const label = (f: DLFormat) =>
-    `${f.format_id} · ${f.resolution || f.format_note || 'audio'} · ${f.filesize_approx ? fmtBytes(f.filesize_approx) : '未知大小'}`
+    `${f.format_id} · ${f.resolution || f.format_note || 'audio'} · ${f.filesize_approx ? fmtBytes(f.filesize_approx) : s.unknownSize}`
 
   return (
     <div className="grid gap-2 rounded-lg border border-ink-700 bg-ink-900/50 p-3 sm:grid-cols-3">
       <label className="space-y-1">
-        <span className="text-[11px] text-ink-400">最佳（单文件）</span>
+        <span className="text-[11px] text-ink-400">{s.best}</span>
         <Select className="w-full" value={best} onChange={(e) => onBest(e.target.value)}>
-          <option value="">不指定</option>
+          <option value="">{s.unspecified}</option>
           <option value={formats.best.format_id}>best · {formats.best.resolution}</option>
         </Select>
       </label>
       <label className="space-y-1">
-        <span className="text-[11px] text-ink-400">视频轨</span>
+        <span className="text-[11px] text-ink-400">{s.videoTrack}</span>
         <Select className="w-full" value={video} onChange={(e) => onVideo(e.target.value)}>
-          <option value="">自动</option>
+          <option value="">{s.auto}</option>
           {videos.map((f) => <option key={f.format_id} value={f.format_id}>{label(f)}</option>)}
         </Select>
       </label>
       <label className="space-y-1">
-        <span className="text-[11px] text-ink-400">音频轨</span>
+        <span className="text-[11px] text-ink-400">{s.audioTrack}</span>
         <Select className="w-full" value={audio} onChange={(e) => onAudio(e.target.value)}>
-          <option value="">自动</option>
+          <option value="">{s.auto}</option>
           {audios.map((f) => <option key={f.format_id} value={f.format_id}>{label(f)}</option>)}
         </Select>
       </label>
@@ -96,6 +161,8 @@ export default function QuickDownload() {
   const [audio, setAudio] = useState('')
   const [best, setBest] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const lang = useConsoleLang()
+  const s = strings[lang] as S
 
   const urlCount = url.split('\n').filter((l) => l.trim()).length
 
@@ -107,27 +174,40 @@ export default function QuickDownload() {
   const submit = async (onlyUrl?: string) => {
     const lines = (onlyUrl ? [onlyUrl] : url.split('\n')).map((l) => l.trim()).filter(Boolean)
     if (lines.length === 0) {
-      pushMessage('请先粘贴一个或多个下载链接', 'warning')
+      pushMessage(s.needUrl, 'warning')
       return
     }
 
     setSubmitting(true)
     try {
+      let rejected = 0
+
       for (const line of lines) {
-        client.download({
-          url: line,
-          args: buildArgs(),
-          renameTo: settings.fileRenaming ? filenameTemplate : '',
-        })
+        try {
+          // awaited on purpose: a rejected request (bad token, invalid
+          // argument) must be reported instead of silently doing nothing
+          await client.download({
+            url: line,
+            args: buildArgs(),
+            renameTo: settings.fileRenaming ? filenameTemplate : '',
+          })
+        } catch (e) {
+          rejected++
+          pushMessage(s.submitFailed(e instanceof Error ? e.message : String(e)), 'error')
+        }
       }
-      pushMessage(`已提交 ${lines.length} 个下载任务`, 'success')
+
+      const submitted = lines.length - rejected
+      if (submitted > 0) {
+        pushMessage(s.submitted(submitted), 'success')
+      }
       setUrl('')
       setFormats(undefined)
       setVideo('')
       setAudio('')
       setBest('')
     } catch (e) {
-      pushMessage(`提交失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      pushMessage(s.submitFailed(e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setSubmitting(false)
     }
@@ -137,19 +217,19 @@ export default function QuickDownload() {
     try {
       const text = await navigator.clipboard.readText()
       if (!text.trim()) {
-        pushMessage('剪贴板里没有内容', 'info')
+        pushMessage(s.clipboardEmpty, 'info')
         return
       }
       setUrl((prev) => (prev.trim() ? `${prev.trim()}\n${text.trim()}` : text.trim()))
     } catch {
-      pushMessage('浏览器拒绝了剪贴板读取，请直接 Ctrl+V 粘贴', 'warning')
+      pushMessage(s.clipboardDenied, 'warning')
     }
   }
 
   const resolveFormats = () => {
     const target = url.split('\n').map((l) => l.trim()).filter(Boolean)[0]
     if (!target) {
-      pushMessage('先输入一个链接再解析格式', 'warning')
+      pushMessage(s.needUrlForFormats, 'warning')
       return
     }
 
@@ -157,12 +237,12 @@ export default function QuickDownload() {
     client.formats(target)
       ?.then((res) => {
         if (res.result._type === 'playlist') {
-          pushMessage('播放列表不支持逐格式选择，将按默认策略下载', 'info')
+          pushMessage(s.playlistFormats, 'info')
           return
         }
         setFormats(res.result)
       })
-      .catch(() => pushMessage('格式解析失败，请检查链接或 cookies', 'error'))
+      .catch(() => pushMessage(s.formatsFailed, 'error'))
       .finally(() => setLoadingFormats(false))
   }
 
@@ -171,11 +251,11 @@ export default function QuickDownload() {
       <div className="flex items-center justify-between gap-3 border-b border-ink-700/70 px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <ListPlus size={17} className="text-pulse-400" />
-          <h2 className="text-sm font-semibold">新建下载</h2>
-          <Badge tone="accent">支持批量 · 每行一个链接</Badge>
+          <h2 className="text-sm font-semibold">{s.title}</h2>
+          <Badge tone="accent">{s.batchBadge}</Badge>
         </div>
         <Suspense fallback={null}>
-          <TemplatePicker onPick={(tpl) => { setCustomArgs(tpl.content); setShowAdvanced(true) }} />
+          <TemplatePicker s={s} onPick={(tpl) => { setCustomArgs(tpl.content); setShowAdvanced(true) }} />
         </Suspense>
       </div>
 
@@ -189,13 +269,13 @@ export default function QuickDownload() {
             }}
             rows={3}
             spellCheck={false}
-            placeholder="粘贴视频 / 帖子 / 播放列表链接，支持多行批量…"
+            placeholder={s.placeholder}
             className="focus-ring num w-full resize-y rounded-xl border border-ink-600 bg-ink-900/80 px-4 py-3 text-[13px] leading-6 text-ink-100 placeholder:font-sans placeholder:text-ink-500"
           />
           {url && (
             <button
               onClick={() => setUrl('')}
-              title="清空"
+              title={s.clear}
               className="absolute top-2.5 right-2.5 cursor-pointer rounded-md p-1 text-ink-400 hover:bg-ink-700 hover:text-ink-100"
             >
               <X size={14} />
@@ -206,20 +286,20 @@ export default function QuickDownload() {
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void submit()} disabled={!connected || submitting}>
             {submitting ? <Spinner /> : <Send size={14} />}
-            开始下载{urlCount > 1 ? `（${urlCount} 个）` : ''}
+            {s.start(urlCount)}
           </Button>
           <Button variant="ghost" onClick={() => void pasteFromClipboard()}>
-            <ClipboardPaste size={14} /> 从剪贴板粘贴
+            <ClipboardPaste size={14} /> {s.paste}
           </Button>
           <Button variant="ghost" onClick={resolveFormats} disabled={loadingFormats || !connected}>
-            {loadingFormats ? <Spinner /> : <ScanSearch size={14} />} 解析格式
+            {loadingFormats ? <Spinner /> : <ScanSearch size={14} />} {s.resolve}
           </Button>
-          <span className="ml-auto hidden text-[11px] text-ink-500 sm:inline">⌘/Ctrl + Enter 快速提交</span>
+          <span className="ml-auto hidden text-[11px] text-ink-500 sm:inline">{s.shortcut}</span>
           <button
             onClick={() => setShowAdvanced((v) => !v)}
             className="flex cursor-pointer items-center gap-1 text-[12px] text-ink-400 hover:text-pulse-300"
           >
-            高级参数 <ChevronDown size={13} className={cx('transition-transform', showAdvanced && 'rotate-180')} />
+            {s.advanced} <ChevronDown size={13} className={cx('transition-transform', showAdvanced && 'rotate-180')} />
           </button>
         </div>
 
@@ -232,13 +312,14 @@ export default function QuickDownload() {
             onVideo={setVideo}
             onAudio={setAudio}
             onBest={setBest}
+            s={s}
           />
         )}
 
         {showAdvanced && (
           <div className="animate-rise grid gap-3 border-t border-ink-700/60 pt-3">
             <label className="block space-y-1.5">
-              <span className="text-[11px] tracking-wide text-ink-400">yt-dlp 参数（已做安全校验与引号解析）</span>
+              <span className="text-[11px] tracking-wide text-ink-400">{s.argsLabel}</span>
               <TextInput
                 className="num"
                 value={customArgs}
@@ -249,7 +330,7 @@ export default function QuickDownload() {
             </label>
             {settings.fileRenaming && (
               <label className="block space-y-1.5">
-                <span className="text-[11px] tracking-wide text-ink-400">文件名模板</span>
+                <span className="text-[11px] tracking-wide text-ink-400">{s.filenameLabel}</span>
                 <TextInput
                   className="num"
                   value={filenameTemplate}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"flag"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server"
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/config"
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/openid"
+	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/user"
 
 	"github.com/spf13/viper"
 )
@@ -28,9 +30,24 @@ var swagger embed.FS
 
 func main() {
 	// Parse optional config path from flag
-	var configFile string
+	var (
+		configFile   string
+		hashPassword string
+	)
 	flag.StringVar(&configFile, "conf", "./config.yml", "Config file path")
+	flag.StringVar(&hashPassword, "hash-password", "", "Print a bcrypt hash for authentication.password_hash and exit")
 	flag.Parse()
+
+	// utility mode: generate a password hash without starting the server
+	if hashPassword != "" {
+		hash, err := user.HashPassword(hashPassword)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "failed to hash the password:", err)
+			os.Exit(1)
+		}
+		fmt.Println(hash)
+		return
+	}
 
 	v := viper.New()
 	v.SetConfigFile(configFile)

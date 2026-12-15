@@ -50,7 +50,8 @@ export interface SettingsState {
 
 export const languageState = atomWithStorage<Language>(
   'language',
-  localStorage.getItem('language') as Language || 'english'
+  (localStorage.getItem('language') as Language)
+    || (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh') ? 'chinese' : 'english')
 )
 
 export const themeState = atomWithStorage<Theme>(

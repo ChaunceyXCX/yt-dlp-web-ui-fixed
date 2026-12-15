@@ -299,7 +299,7 @@ func consumeLogs(ctx context.Context, logs <-chan []byte, c LogConsumer, d Downl
 //
 // Repeated identical lines are logged once and then summarised, so a single
 // recurring failure does not flood the journal with thousands of entries.
-func printYtDlpErrors(stdout io.Reader, shortId, url string) error {
+func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)) error {
 	scanner := newScanner(stdout)
 
 	var (
@@ -325,6 +325,10 @@ func printYtDlpErrors(stdout io.Reader, shortId, url string) error {
 		}
 
 		lastLine = line
+
+		if onLine != nil {
+			onLine(line)
+		}
 
 		slog.Error("yt-dlp process error",
 			slog.String("id", shortId),

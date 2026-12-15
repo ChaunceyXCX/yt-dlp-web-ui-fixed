@@ -53,7 +53,24 @@ export class RPCClient {
         id: this.incrementSeq(),
       })
     })
-    const data: RPCResponse<T> = await res.json()
+
+    // a rejected request (bad token, server error) used to be silently ignored:
+    // "nothing happens" when creating a task was the visible symptom
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      throw new Error(`${req.method} failed (HTTP ${res.status})${text ? `: ${text.trim().slice(0, 200)}` : ''}`)
+    }
+
+    let data: RPCResponse<T>
+    try {
+      data = await res.json()
+    } catch {
+      throw new Error(`${req.method} returned an invalid response`)
+    }
+
+    if (data.error !== null && data.error !== undefined) {
+      throw new Error(`${req.method} failed: ${String(data.error)}`)
+    }
 
     return data
   }
@@ -78,7 +95,8 @@ export class RPCClient {
         }]
       })
     }
-    this.sendHTTP({
+    // the promise must be returned: callers await it to surface rejections
+    return this.sendHTTP({
       method: 'Service.Exec',
       params: [{
         URL: req.url.split('?list').at(0)!,

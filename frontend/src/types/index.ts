@@ -23,7 +23,8 @@ export type RPCRequest = {
 
 export type RPCResponse<T> = Readonly<{
   result: T
-  error: number | null
+  // net/rpc returns the error as a string; some callers used to assume a code
+  error: string | number | null
   id?: string
 }>
 
@@ -63,6 +64,10 @@ export type RPCResult = Readonly<{
   }
   /** yt-dlp arguments the task was created with, used to retry a task */
   params?: string[]
+  /** task url, always populated even when the metadata fetch failed */
+  url?: string
+  /** last relevant yt-dlp error line */
+  error?: string
 }>
 
 export type RPCParams = {
