@@ -65,6 +65,8 @@ type DownloadRequest struct {
 // struct representing request of creating a netscape cookies file
 type SetCookiesRequest struct {
 	Cookies string `json:"cookies"`
+	// absolute path of the stored cookies file, filled by the server
+	Path string `json:"path,omitempty"`
 }
 
 // represents a user defined collection of yt-dlp arguments

@@ -153,11 +153,11 @@ export const rpcHTTPEndpoint = atom((get) => {
   return `${proto}//${sap.endsWith('/') ? sap.slice(0, -1) : sap}/rpc/http`
 })
 
-export const serverSideCookiesState = atom<Promise<string>>(async (get) => await pipe(
-  ffetch<Readonly<{ cookies: string }>>(`${get(serverURL)}/api/v1/cookies`),
+export const serverSideCookiesState = atom<Promise<Readonly<{ cookies: string, path?: string }>>>(async (get) => await pipe(
+  ffetch<Readonly<{ cookies: string, path?: string }>>(`${get(serverURL)}/api/v1/cookies`),
   matchW(
-    () => '',
-    (r) => r.cookies
+    () => ({ cookies: '' }),
+    (r) => r
   )
 )())
 

@@ -164,7 +164,7 @@ const CookiesTextField: React.FC = () => {
         maxRows={20}
         minRows={4}
         fullWidth
-        defaultValue={savedCookies}
+        defaultValue={savedCookies.cookies}
         onChange={(e) => cookies$.next(e.currentTarget.value)}
       />
       <Button onClick={deleteCookies}>{i18n.t('deleteCookies')}</Button>

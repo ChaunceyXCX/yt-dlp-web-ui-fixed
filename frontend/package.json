@@ -4,7 +4,8 @@
   "description": "Frontend compontent of yt-dlp-webui",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "vitest run"
   },
   "type": "module",
   "author": "marcopiovanello",
@@ -34,6 +35,8 @@
     "@types/react-router-dom": "^5.3.3",
     "@vitejs/plugin-react": "^6.0.3",
     "typescript": "^6.0.3",
-    "vite": "^8.1.0"
-  }
+    "vite": "^8.1.0",
+    "vitest": "^3.2.4"
+  },
+  "packageManager": "pnpm@10.28.2"
 }

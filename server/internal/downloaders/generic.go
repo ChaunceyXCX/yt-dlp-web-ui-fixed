@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -63,7 +64,22 @@ func NewGenericDownload(url string, params []string) Downloader {
 func (g *GenericDownloader) Start() error {
 	g.SetPending(true)
 
-	g.Params = argsSanitizer(g.Params)
+	// a task must never be left dangling in the pending state, no matter which
+	// validation step bails out early
+	var started bool
+	defer func() {
+		if !started {
+			g.SetPending(false)
+		}
+	}()
+
+	sanitizedParams, err := argsSanitizer(g.Params)
+	if err != nil {
+		g.progress.Status = internal.StatusErrored
+		return err
+	}
+
+	g.Params = sanitizedParams
 
 	out := internal.DownloadOutput{
 		Path:     config.Instance().Paths.DownloadPath,
@@ -78,12 +94,22 @@ func (g *GenericDownloader) Start() error {
 		out.Filename = g.output.Filename
 	}
 
-	buildFilename(&g.output)
+	// normalise the template that is actually used by yt-dlp, not the
+	// (possibly empty) copy kept for the snapshot
+	buildFilename(&out)
+	g.output.Filename = out.Filename
+
+	downloadRoot := config.Instance().Paths.DownloadPath
+
+	if err := ensureSubPath(downloadRoot, out.Path); err != nil {
+		g.progress.Status = internal.StatusErrored
+		return err
+	}
 
 	templateReplacer := strings.NewReplacer("\n", "", "\t", "", " ", "")
 
 	baseParams := []string{
-		strings.Split(g.URL, "?list")[0], //no playlist
+		strings.Split(g.URL, "?list")[0], //XXX: force no playlist
 		"--newline",
 		"--no-colors",
 		"--no-playlist",
@@ -91,7 +117,6 @@ func (g *GenericDownloader) Start() error {
 		templateReplacer.Replace(downloadTemplate),
 		"--progress-template",
 		templateReplacer.Replace(postprocessTemplate),
-		"--no-exec",
 		"--js-runtimes",
 		config.Instance().Paths.JSRuntimePath,
 		"--remote-components",
@@ -99,51 +124,83 @@ func (g *GenericDownloader) Start() error {
 	}
 
 	// if user asked to manually override the output path...
-	if !(slices.Contains(g.Params, "-P") || slices.Contains(g.Params, "--paths")) {
-		g.Params = append(g.Params, "-o")
-		g.Params = append(g.Params, fmt.Sprintf("%s/%s", out.Path, out.Filename))
+	if slices.Contains(g.Params, "-P") || slices.Contains(g.Params, "--paths") {
+		if err := ensurePathParamsInRoot(g.Params, downloadRoot); err != nil {
+			g.progress.Status = internal.StatusErrored
+			return err
+		}
+	} else {
+		outputPath := filepath.Join(out.Path, out.Filename)
+
+		if err := ensureSubPath(downloadRoot, outputPath); err != nil {
+			g.progress.Status = internal.StatusErrored
+			return err
+		}
+
+		g.Params = append(g.Params, "-o", outputPath)
+	}
+
+	// a cookies file stored through the UI is useless unless yt-dlp is told
+	// about it: wire it in here so that every download of a protected site
+	// (Instagram, private videos, ...) works out of the box
+	if path, ok := storedCookiesFile(); ok && !hasCookiesParam(g.Params) {
+		g.Params = append(g.Params, "--cookies", path)
 	}
 
 	params := append(baseParams, g.Params...)
+	params = append(params, "--no-exec")
 
 	slog.Info("requesting download", slog.String("url", g.URL), slog.Any("params", params))
 
-	cmd := exec.Command(config.Instance().Paths.DownloaderPath, params...)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	cmd := exec.CommandContext(ctx, config.Instance().Paths.DownloaderPath, params...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		slog.Error("failed to get a stdout pipe", slog.Any("err", err))
-		panic(err)
+		cancel()
+		g.progress.Status = internal.StatusErrored
+		return fmt.Errorf("failed to get a stdout pipe: %w", err)
 	}
 
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		slog.Error("failed to get a stderr pipe", slog.Any("err", err))
-		panic(err)
+		cancel()
+		g.progress.Status = internal.StatusErrored
+		return fmt.Errorf("failed to get a stderr pipe: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
-		slog.Error("failed to start yt-dlp process", slog.Any("err", err))
-		panic(err)
+		cancel()
+		g.progress.Status = internal.StatusErrored
+		return fmt.Errorf("failed to start yt-dlp process: %w", err)
 	}
 
 	g.proc = cmd.Process
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer func() {
+	stop := func() {
 		stdout.Close()
 		g.Complete()
+		g.progress.Status = internal.StatusCompleted
 		cancel()
-	}()
+	}
+	defer stop()
 
-	logs := make(chan []byte)
+	logs := make(chan []byte, 2)
 	go produceLogs(stdout, logs)
 	go consumeLogs(ctx, logs, g.logConsumer, g)
 
-	go printYtDlpErrors(stderr, g.Id, g.URL)
+	go func() {
+		err := printYtDlpErrors(stderr, g.Id, g.URL)
+		if err != nil {
+			stop()
+		}
+	}()
 
+	started = true
 	g.SetPending(false)
+
 	return cmd.Wait()
 }
 

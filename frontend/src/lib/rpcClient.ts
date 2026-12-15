@@ -1,5 +1,6 @@
 import { Observable } from 'rxjs'
 import type { DLMetadata, LiveStreamProgress, RPCRequest, RPCResponse, RPCResult } from '../types'
+import { sanitizeDownloadArgs } from './args'
 
 import { WebSocketSubject, webSocket } from 'rxjs/webSocket'
 
@@ -41,15 +42,6 @@ export class RPCClient {
     })
   }
 
-  private argsSanitizer(args: string): string[] {
-    const splitOnlyWhitespaces = /[^\s"']+|"([^"]*)"|'([^']*)'/gm
-
-    return args
-      .match(splitOnlyWhitespaces)
-      ?.map(a => a.trim())
-      .filter(Boolean) ?? []
-  }
-
   private async sendHTTP<T>(req: RPCRequest) {
     const res = await fetch(this.httpEndpoint, {
       method: 'POST',
@@ -71,30 +63,16 @@ export class RPCClient {
       return
     }
 
-    const rename = req.args.includes('-o')
-      ? req.args
-        .substring(req.args.indexOf('-o'))
-        .replaceAll("'", '')
-        .replaceAll('"', '')
-        .split('-o')
-        .map(s => s.trim())
-        .join('')
-        .split(' ')
-        .at(0) ?? ''
-      : ''
-
-    const sanitizedArgs = this.argsSanitizer(
-      req.args
-        .replace('-o', '')
-        .replace(rename, '')
-    )
+    // tokenization, quote handling and the -o extraction are unit tested in
+    // src/lib/args.test.ts
+    const { params, rename } = sanitizeDownloadArgs(req.args)
 
     if (req.playlist) {
       return this.sendHTTP({
         method: 'Service.ExecPlaylist',
         params: [{
           URL: req.url,
-          Params: sanitizedArgs,
+          Params: params,
           Path: req.pathOverride,
           Rename: req.renameTo || rename,
         }]
@@ -104,7 +82,7 @@ export class RPCClient {
       method: 'Service.Exec',
       params: [{
         URL: req.url.split('?list').at(0)!,
-        Params: sanitizedArgs,
+        Params: params,
         Path: req.pathOverride,
         Rename: req.renameTo || rename,
       }]

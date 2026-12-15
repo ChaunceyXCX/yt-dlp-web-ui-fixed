@@ -1,34 +1,43 @@
+# Build:  docker build -t yt-dlp-webui .
+# Run:    docker run -p 3033:3033 -v ./downloads:/downloads -v ./config:/config yt-dlp-webui
+
 FROM node:24-slim AS ui
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
-RUN corepack prepare pnpm@11.4.0 --activate && corepack enable
-COPY . /usr/src/yt-dlp-webui
-
+# the exact pnpm version is pinned in frontend/package.json (packageManager)
+RUN corepack enable
 WORKDIR /usr/src/yt-dlp-webui/frontend
 
-RUN rm -rf node_modules
+# dependency layer is cached until the manifest or the lockfile changes
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 
-RUN pnpm install
+COPY frontend/ ./
 RUN pnpm build
 
 
-
-FROM golang AS build
-
+FROM golang:1.26 AS build
 WORKDIR /usr/src/yt-dlp-webui
 
+COPY go.mod go.sum ./
+RUN go mod download
+
 COPY . .
-COPY --from=ui /usr/src/yt-dlp-webui/frontend /usr/src/yt-dlp-webui/frontend
+COPY --from=ui /usr/src/yt-dlp-webui/frontend/dist /usr/src/yt-dlp-webui/frontend/dist
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o yt-dlp-webui
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags '-s -w' -o yt-dlp-webui main.go
 
 
-
-FROM python:alpine
+FROM python:3-alpine
 
 RUN apk update && \
     apk add ffmpeg ca-certificates curl wget gnutls deno --no-cache && \
-    pip install "yt-dlp[default,curl-cffi,mutagen,pycryptodomex,phantomjs,secretstorage]"
+    pip install --break-system-packages "yt-dlp[default,curl-cffi,mutagen,pycryptodomex,phantomjs,secretstorage]"
+
+# yt-dlp is installed through pip, so "Update yt-dlp" in the UI updates it
+# through pip as well (see server/updater). YTDLP_WEBUI_PYTHON can override the
+# interpreter used for that update.
+ENV YTDLP_WEBUI_PYTHON="python3"
 
 VOLUME /downloads /config
 

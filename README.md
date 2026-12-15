@@ -1,14 +1,172 @@
-> [!CAUTION]
-> Unsupervised AI code is prohibited in this repo.
+# yt-dlp Web UI (fixed fork)
 
-> [!NOTE]  
-> Read before updating to v4
-> Server v4 migration guide https://github.com/marcopiovanello/yt-dlp-web-ui/wiki/Migrate-to-v4
+A maintained fork of [marcopiovanello/yt-dlp-web-ui](https://github.com/marcopiovanello/yt-dlp-web-ui)
+(based on `v4.0.0`) with a set of bug fixes for issues that show up in real
+usage: arguments silently mangled, downloads reported as failed although the
+file was saved, the yt-dlp updater that never worked in Docker, and a Twitch
+monitor spamming the logs every five minutes.
 
-> [!NOTE]  
-> A poll is up to decide the future of yt-dlp-web-ui frontend! If you're interested you can take part.  
-> https://github.com/marcopiovanello/yt-dlp-web-ui/discussions/223
+Upstream credits go to Marco Piovanello. Licensed GPL-3.0-only, see `LICENSE`.
 
+---
+
+## Quick start (Docker)
+
+```sh
+docker pull ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest
+docker run -p 3033:3033 \
+  -v "$PWD/downloads:/downloads" \
+  -v "$PWD/config:/config" \
+  ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest
+```
+
+or simply `docker compose up -d` (see `docker-compose.yml`), then open
+<http://localhost:3033>.
+
+## Releases
+
+| Asset | Where |
+|---|---|
+| Linux binaries (amd64, arm64, armv6, armv7) | [GitHub releases](../../releases) |
+| Multi-arch container image | `ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed` |
+
+Both are produced automatically:
+
+- `.github/workflows/ci.yml` — Go build/test/vet/gofmt, frontend
+  `tsc --noEmit`, unit tests and vite build on every push and PR;
+- `.github/workflows/release.yml` — cross compiled binaries + checksums,
+  attached to the release created by pushing a `v*` tag;
+- `.github/workflows/docker.yml` — multi-arch image pushed to GHCR on every
+  push to `main` (tag `latest`) and on every `v*` tag (semver tags).
+
+```sh
+git tag v4.0.0-fixed.1
+git push origin v4.0.0-fixed.1
+```
+
+The container image lives under
+<https://github.com/users/chaunceyxcx/packages/container/package/yt-dlp-web-ui-fixed>.
+Make the package public there if you want anonymous pulls.
+
+---
+
+## What is fixed
+
+### 1. `-o "template"` no longer breaks the download (`"" is not a valid URL`)
+
+The frontend split the argument string with a regex that returned the **whole
+match, quotes included**, and extracted the output template with
+`includes('-o')` + `replaceAll('"', '')` + `replace(template, '')`. The template
+body was removed from the string but its quotes stayed behind, producing a
+literal `""` token that yt-dlp interpreted as an extra URL:
+
+```
+ERROR: [generic] '""' is not a valid URL
+```
+
+The download itself often succeeded, but yt-dlp exited non zero, so the task was
+marked as failed.
+
+Now the arguments are tokenized by a real, quote aware tokenizer
+(`frontend/src/lib/args.ts`), the `-o`/`--output` value is pulled out on **whole
+tokens** (no more matching `--output` when looking for `-o`, no more templates
+truncated at the first space) and stray empty/quote-only tokens are dropped.
+Regression tests live in `frontend/src/lib/args.test.ts`.
+
+### 2. `yt-dlp -U` failure in Docker
+
+`yt-dlp -U` only works for standalone binaries. In the official image yt-dlp is
+installed with pip, so every update attempt failed and the extractor set went
+stale — which is exactly what makes Instagram/Facebook/etc. break after a few
+months. `server/updater` now detects the "installed with pip / PyPi wheel"
+message and falls back to `python3 -m pip install --upgrade --no-cache-dir
+yt-dlp` (interpreter overridable via `YTDLP_WEBUI_PYTHON`), and the RPC handler
+logs the actual error instead of a bare "Failed updating yt-dlp".
+
+### 3. Twitch monitor: `polling failed ... 400 Bad Request` every 5 minutes
+
+`server/twitch`:
+
+- an empty client id/secret can never authenticate: the monitor now disables
+  itself and warns once instead of retrying forever;
+- failing channels get an **exponential backoff** (interval ×2 up to one hour),
+  failures are only logged on powers of two and a recovery is logged once;
+- HTTP error responses from the token endpoint and the Helix API now include
+  the response body (Twitch's `{"message":"invalid client"}` is what tells you
+  what to fix), instead of the cryptic "status non OK" or a JSON unmarshal error
+  on an HTML error page;
+- the access token is shared through a **pointer** to the authentication manager
+  (copying a struct with a mutex by value is a vet error and broke token
+  caching), and tokens are refreshed slightly before expiry.
+
+### 4. Stored cookies are actually used, and stored safely
+
+- `cookies.txt` was written to the process working directory and passed to
+  yt-dlp as a **relative** path — it was lost on restart and never found by
+  downloads. The file now lives next to the local database (`/config` in the
+  container), is written `0600`, and the API returns its absolute path.
+- The downloader also injects `--cookies <path>` automatically whenever a stored
+  cookies file exists and the user did not pass one explicitly. This is what
+  makes private/age-restricted content (e.g. Instagram profiles) work.
+- Allowed CLI arguments include `--cookies`, `--proxy`, `--impersonate`,
+  `--extractor-args`, `--user-agent`, `--referer`, `--add-header`, `--no-mtime`,
+  `--write-info-json`, `--sleep-interval`, … and dangerous flags
+  (`--exec`, `--downloader`, `--print-to-file`, `--config-locations`, …) stay
+  rejected.
+
+### 5. Output path and status handling
+
+- `buildFilename` used to append a duplicate `.%(ext)s` to templates that were
+  already complete; it now only appends the extension when missing.
+- Output paths (`-o`, `-P`, `--paths`, path override) are validated with
+  `filepath.Rel` and rejected if they escape the configured download directory.
+- The argument whitelist is applied consistently; a rejected argument set or a
+  missing yt-dlp binary returns an error and marks the task as
+  `StatusErrored` instead of leaving it pending forever or `panic`-ing.
+- The final `Snapshot()` on graceful shutdown is called before closing bbolt,
+  so pending tasks are restored on restart.
+- `yt-dlp` stdout lines are copied before being handed to the log consumer
+  (`bufio.Scanner` reuses its buffer, which garbled the log lines), the scanner
+  buffer is raised to 1 MiB for long lines, and repeated identical stderr lines
+  are collapsed into one entry plus a count.
+
+### 6. Frontend hygiene
+
+- `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
+  module was added and stylesheet/font side-effect imports are declared in
+  `src/vite-env.d.ts`.
+- `pnpm test` runs vitest (12 tests around argument parsing).
+
+---
+
+## Instagram / authenticated sites
+
+A profile URL like `https://www.instagram.com/<user>/` uses the
+`instagram:user` extractor, which upstream yt-dlp marks `_WORKING = False`: it
+relies on `window._sharedData`, which Instagram removed from the profile page
+in 2023. **No web UI can fix that** — updating yt-dlp through the UI helps when
+the extractor gets repaired upstream, and uploading your Instagram cookies in
+the UI (Settings → Cookies) helps for content that only needs authentication.
+Single posts/reels (`/p/...`, `/reel/...`) use a different extractor and usually
+work.
+
+---
+
+## Build from source
+
+Requirements: Go ≥ 1.26, Node ≥ 20, pnpm.
+
+```sh
+make all          # builds the frontend then the Go binary (embedded assets)
+make fe           # frontend only
+go test ./...
+cd frontend && npx tsc --noEmit && pnpm test && pnpm build
+```
+
+Run `./yt-dlp-webui --conf /path/to/config.yml`. See the sections below for the
+full configuration reference (kept from upstream).
+
+---
 # yt-dlp Web UI
 
 A not so terrible web ui for yt-dlp. 
@@ -23,8 +181,12 @@ Created for the only purpose of *fetching* videos from my server/nas and monitor
 docker pull marcobaobao/yt-dlp-webui:v4
 ```
 ```sh
-# latest stable
+# latest stable (upstream)
 docker pull ghcr.io/marcopiovanello/yt-dlp-web-ui:v4
+```
+```sh
+# this fork
+docker pull ghcr.io/chaunceyxcx/yt-dlp-web-ui-fixed:latest
 ```
 
 ## Donate to yt-dlp-webui development

@@ -6,11 +6,16 @@ import { ffetch } from '../lib/httpClient'
 import { CustomTemplate } from '../types'
 import { serverSideCookiesState, serverURL } from './settings'
 
-export const cookiesTemplateState = atom<Promise<string>>(async (get) =>
-  await get(serverSideCookiesState)
-    ? '--cookies=cookies.txt'
-    : ''
-)
+// The stored cookies file lives server side: the UI only needs its path so
+// that yt-dlp can be pointed at it with an absolute path (the value is quoted
+// because the path may contain spaces).
+export const cookiesTemplateState = atom<Promise<string>>(async (get) => {
+  const { cookies, path } = await get(serverSideCookiesState)
+  if (!cookies || !path) {
+    return ''
+  }
+  return `--cookies="${path}"`
+})
 
 export const customArgsState = atomWithStorage(
   'customArgs',

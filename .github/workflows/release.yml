@@ -1,0 +1,73 @@
+name: Release
+
+# Tagging a commit (v1.2.3, v4.0.0-fixed.1, ...) publishes:
+#   * the prebuilt linux binaries on the GitHub release
+#   * a multi-arch image on ghcr.io (see docker.yml)
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  binaries:
+    name: Build release binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Build binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p build
+          GOOS=linux GOARCH=amd64 go build -ldflags '-s -w' -o build/yt-dlp-webui_linux-amd64 main.go
+          GOOS=linux GOARCH=arm64 go build -ldflags '-s -w' -o build/yt-dlp-webui_linux-arm64 main.go
+          GOOS=linux GOARCH=arm GOARM=6 go build -ldflags '-s -w' -o build/yt-dlp-webui_linux-armv6 main.go
+          GOOS=linux GOARCH=arm GOARM=7 go build -ldflags '-s -w' -o build/yt-dlp-webui_linux-armv7 main.go
+
+      - name: Package archives and checksums
+        working-directory: build
+        run: |
+          for binary in yt-dlp-webui_linux-*; do
+            tar -czf "${binary}.tar.gz" "${binary}"
+          done
+          sha256sum yt-dlp-webui_linux-*.tar.gz > checksums.txt
+          ls -lh
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            build/yt-dlp-webui_linux-*.tar.gz
+            build/checksums.txt

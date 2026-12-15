@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,7 +79,7 @@ func (s *Service) Running(ctx context.Context) (*[]internal.ProcessSnapshot, err
 }
 
 func (s *Service) GetCookies(ctx context.Context) ([]byte, error) {
-	fd, err := os.Open("cookies.txt")
+	fd, err := os.Open(downloaders.CookiesFilePath())
 	if err != nil {
 		return nil, err
 	}
@@ -94,13 +95,27 @@ func (s *Service) GetCookies(ctx context.Context) ([]byte, error) {
 }
 
 func (s *Service) SetCookies(ctx context.Context, cookies string) error {
-	fd, err := os.Create("cookies.txt")
+	path := downloaders.CookiesFilePath()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+
+	// the file holds session credentials, keep it readable by the service user only
+	fd, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 
 	defer fd.Close()
-	fd.WriteString(cookies)
+
+	if _, err := fd.WriteString(cookies); err != nil {
+		return err
+	}
+
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
+	}
 
 	return nil
 }

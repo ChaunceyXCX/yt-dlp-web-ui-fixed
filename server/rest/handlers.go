@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/internal"
+	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/internal/downloaders"
 )
 
 type Handler struct {
@@ -119,6 +120,7 @@ func (h *Handler) GetCookies() http.HandlerFunc {
 
 		res := &internal.SetCookiesRequest{
 			Cookies: string(cookies),
+			Path:    downloaders.CookiesFilePath(),
 		}
 
 		if err := json.NewEncoder(w).Encode(res); err != nil {

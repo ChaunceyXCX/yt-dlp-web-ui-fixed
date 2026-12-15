@@ -2,6 +2,7 @@ package twitch
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -10,12 +11,17 @@ import (
 const twitchAPIURL = "https://api.twitch.tv/helix"
 
 type Client struct {
-	authenticationManager AuthenticationManager
+	// a pointer, not a copy: the authentication manager caches the access
+	// token behind a mutex, and every client must share that single cache
+	authenticationManager *AuthenticationManager
+	// apiURL is overridable in tests, production uses the constant below
+	apiURL string
 }
 
 func NewTwitchClient(am *AuthenticationManager) *Client {
 	return &Client{
-		authenticationManager: *am,
+		authenticationManager: am,
+		apiURL:                twitchAPIURL,
 	}
 }
 
@@ -35,7 +41,7 @@ func (c *Client) doRequest(endpoint string, params map[string]string) ([]byte, e
 		return nil, err
 	}
 
-	reqURL := twitchAPIURL + endpoint
+	reqURL := c.apiURL + endpoint
 	req, err := http.NewRequest("GET", reqURL, nil)
 	if err != nil {
 		return nil, err
@@ -52,11 +58,22 @@ func (c *Client) doRequest(endpoint string, params map[string]string) ([]byte, e
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("twitch api request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("twitch api response could not be read: %w", err)
+	}
+
+	// an error payload is still valid JSON-less content: checking the status
+	// here turns a cryptic "invalid character '<'" into a usable message
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("twitch api request failed (%s): %s", resp.Status, truncate(body, maxErrorBodyLen))
+	}
+
+	return body, nil
 }
 
 func (c *Client) PollStream(channel string, liveChannel chan<- *StreamInfo) error {
