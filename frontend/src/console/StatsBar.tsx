@@ -1,0 +1,95 @@
+import { Activity, CheckCircle2, Gauge, HardDrive, ListVideo, OctagonAlert } from 'lucide-react'
+import { useAtom, useAtomValue } from 'jotai'
+import { useEffect, useRef, useState } from 'react'
+import { activeDownloadsState } from '../atoms/downloads'
+import { useRPC } from '../hooks/useRPC'
+import { fmtBytes, fmtSpeed, pushSpeedSample, speedHistoryState, taskStatus, totalSpeed } from './data'
+import { Sparkline } from './ui'
+
+function Stat({ icon, label, value, sub, tone = 'text-ink-100' }: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  sub?: string
+  tone?: string
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 px-4 py-3.5">
+      <div className="shrink-0 rounded-lg border border-ink-700 bg-ink-800/70 p-2 text-ink-400">{icon}</div>
+      <div className="min-w-0">
+        <p className="text-[10px] tracking-[0.14em] text-ink-500 uppercase">{label}</p>
+        <p className={`num truncate text-[22px] leading-8 font-semibold ${tone}`}>{value}</p>
+        {sub && <p className="truncate text-[11px] text-ink-400">{sub}</p>}
+      </div>
+    </div>
+  )
+}
+
+export default function StatsBar() {
+  const tasks = useAtomValue(activeDownloadsState)
+  const [history, setHistory] = useAtom(speedHistoryState)
+  const { client } = useRPC()
+  const [freeSpace, setFreeSpace] = useState<number>()
+
+  const running = tasks.filter((t) => taskStatus(t) === 'downloading').length
+  const queued = tasks.filter((t) => taskStatus(t) === 'pending').length
+  const done = tasks.filter((t) => taskStatus(t) === 'completed').length
+  const failed = tasks.filter((t) => taskStatus(t) === 'errored').length
+  const speed = totalSpeed(tasks)
+
+  // the task list is replaced on every poll, so the interval must not depend on
+  // it: keep the latest value in a ref and sample on a stable timer
+  const speedRef = useRef(speed)
+  speedRef.current = speed
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setHistory((h) => pushSpeedSample(h, speedRef.current))
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [setHistory])
+
+  useEffect(() => {
+    let cancelled = false
+    const load = () => {
+      client.freeSpace()
+        ?.then((res) => {
+          if (!cancelled && typeof res.result === 'number') setFreeSpace(res.result)
+        })
+        .catch(() => undefined)
+    }
+    load()
+    const timer = window.setInterval(load, 30000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [client])
+
+  const finished = done + failed
+  const successRate = finished > 0 ? `${Math.round((done / finished) * 100)}%` : '—'
+
+  return (
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_320px]">
+      <div className="panel grid grid-cols-2 divide-ink-700/60 sm:grid-cols-3 xl:grid-cols-5 xl:divide-x">
+        <Stat icon={<ListVideo size={17} />} label="任务总数" value={String(tasks.length)} sub={`${queued} 个排队中`} />
+        <Stat icon={<Activity size={17} />} label="正在下载" value={String(running)} tone={running > 0 ? 'text-pulse-300' : undefined} sub={running > 0 ? '实时传输中' : '队列空闲'} />
+        <Stat icon={<CheckCircle2 size={17} />} label="已完成" value={String(done)} tone="text-mint-400" sub={`成功率 ${successRate}`} />
+        <Stat icon={<OctagonAlert size={17} />} label="失败" value={String(failed)} tone={failed > 0 ? 'text-rose-400' : undefined} sub={failed > 0 ? '可批量重试' : '没有失败任务'} />
+        <Stat icon={<HardDrive size={17} />} label="磁盘可用" value={freeSpace === undefined ? '…' : fmtBytes(freeSpace)} sub="下载目录所在分区" />
+      </div>
+
+      <div className="panel relative overflow-hidden px-5 py-4">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-[11px] tracking-[0.12em] text-ink-400 uppercase">聚合速度</p>
+            <p className="num mt-0.5 text-2xl leading-8 font-semibold text-pulse-300">{fmtSpeed(speed)}</p>
+          </div>
+          <Gauge size={18} className="text-ink-400" />
+        </div>
+        <Sparkline points={history} className="mt-2 h-11 w-full" />
+        <p className="mt-1 text-[11px] text-ink-500">最近 {history.length} 次采样 · 每 2 秒</p>
+      </div>
+    </div>
+  )
+}

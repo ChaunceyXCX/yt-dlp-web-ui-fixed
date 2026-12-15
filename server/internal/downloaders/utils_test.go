@@ -171,3 +171,43 @@ func TestProduceLogsCopiesLines(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// regression: the injected -o / --cookies flags must not be written back into
+// g.Params, otherwise a task restored from a snapshot fails validation with
+// "param -o not allowed".
+func TestBuildUserParamsDoesNotMutateParams(t *testing.T) {
+	g := NewGenericDownload("https://example.com/v", []string{"--no-mtime"}).(*GenericDownloader)
+
+	got, err := g.buildUserParams("/downloads", internal.DownloadOutput{Path: "/downloads", Filename: "%(title)s.%(ext)s"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if strings.Join(g.Params, "|") != "--no-mtime" {
+		t.Fatalf("g.Params was mutated: %v", g.Params)
+	}
+
+	if !strings.Contains(strings.Join(got, "|"), "-o|/downloads/%(title)s.%(ext)s") {
+		t.Fatalf("expected -o to be injected, got %v", got)
+	}
+
+	// the stored params (what the snapshot keeps) stay valid and free of the
+	// server injected flags, so a restored task does not hit "-o not allowed"
+	for _, p := range g.Params {
+		if p == "-o" || p == "--cookies" {
+			t.Fatalf("g.Params leaked an injected flag: %v", g.Params)
+		}
+	}
+
+	if _, err := argsSanitizer(g.Params); err != nil {
+		t.Fatalf("stored params must stay valid: %v", err)
+	}
+}
+
+func TestBuildUserParamsRejectsEscape(t *testing.T) {
+	g := NewGenericDownload("https://example.com/v", nil).(*GenericDownloader)
+
+	if _, err := g.buildUserParams("/downloads", internal.DownloadOutput{Path: "/downloads", Filename: "../../etc/passwd"}); err == nil {
+		t.Fatal("expected path traversal to be rejected")
+	}
+}

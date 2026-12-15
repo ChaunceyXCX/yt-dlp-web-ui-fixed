@@ -61,6 +61,8 @@ export type RPCResult = Readonly<{
   output: {
     savedFilePath: string
   }
+  /** yt-dlp arguments the task was created with, used to retry a task */
+  params?: string[]
 }>
 
 export type RPCParams = {

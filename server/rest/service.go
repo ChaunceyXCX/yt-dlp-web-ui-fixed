@@ -80,6 +80,10 @@ func (s *Service) Running(ctx context.Context) (*[]internal.ProcessSnapshot, err
 
 func (s *Service) GetCookies(ctx context.Context) ([]byte, error) {
 	fd, err := os.Open(downloaders.CookiesFilePath())
+	if errors.Is(err, os.ErrNotExist) {
+		// no cookies uploaded yet: an empty file is a valid state, not an error
+		return []byte{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

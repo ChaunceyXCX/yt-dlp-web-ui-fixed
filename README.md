@@ -130,7 +130,21 @@ logs the actual error instead of a bare "Failed updating yt-dlp".
   buffer is raised to 1 MiB for long lines, and repeated identical stderr lines
   are collapsed into one entry plus a count.
 
-### 6. Frontend hygiene
+### 6. UI 重构：深色控制台（Tailwind v4）
+
+控制台三页（首页 / 设置 / 外壳）整体重写，弃用 MUI 默认外观，改为自研深色控制台风：
+
+- **AppShell** (`console/AppShell.tsx`)：侧边导航 + 顶栏（连接状态灯、yt-dlp 版本、一键更新），移动端抽屉；未迁移的旧页面（文件浏览、订阅、直播监控、Twitch、日志）自动套用 MUI 深色主题并保留原有功能；
+- **统计仪表盘** (`console/StatsBar.tsx`)：任务总数 / 正在下载 / 已完成+成功率 / 失败 / 磁盘可用，聚合速度实时采样并绘制 90 点走势（localStorage 持久化）；
+- **快捷下载** (`console/QuickDownload.tsx`)：多行批量、剪贴板粘贴、`⌘/Ctrl+Enter` 提交、解析格式后逐轨选择视频/音频/最佳、参数模板一键套用、高级参数与文件名模板折叠面板；
+- **任务列表增强** (`console/TaskBoard.tsx`)：状态过滤 + 搜索 + 四种排序、多选与批量「重试失败 / 停止 / 移除」、失败原因提示与一键重试（复用原任务的 yt-dlp 参数）、清理已完成；
+- **交互反馈**：自研 Toast（四种语义色 + 自动过期/手动关闭）、空状态、加载态、缩略图与进度条；
+- **设置页** (`console/SettingsPage.tsx`)：分区卡片化 + 开关控件，新增服务器端 Cookies 编辑器（Netscape 格式，带路径提示）与参数模板管理；
+- 设计系统：`console.css`（Tailwind v4 `@theme` token：ink 色阶、等宽数字、焦点环、动效）、`console/ui.tsx` 基础组件库；
+- 修复：`GET /api/v1/cookies` 在尚无 cookies 文件时返回 500（现返回空串 200）、cookies 路径返回绝对路径、`下载归档` 导航因 v4 后端路由被注释（404）而移除、统计曲线定时器被每次轮询重置导致永不采样；
+- 服务端不再把注入的 `-o` / `--cookies` 写回任务参数（否则任务从快照恢复时会报 `param -o not allowed`），并补充回归测试。
+
+### 7. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in

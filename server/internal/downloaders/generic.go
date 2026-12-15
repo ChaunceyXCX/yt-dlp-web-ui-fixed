@@ -61,6 +61,40 @@ func NewGenericDownload(url string, params []string) Downloader {
 	return g
 }
 
+// buildUserParams assembles the downloader specific part of the argv: the user
+// supplied (already whitelisted) flags, plus the output template and the
+// cookies file injected by the server.
+//
+// It never mutates g.Params: the injected flags must not be re-validated when a
+// task is restored from a snapshot, and they must not leak into the UI.
+func (g *GenericDownloader) buildUserParams(downloadRoot string, out internal.DownloadOutput) ([]string, error) {
+	effectiveParams := slices.Clone(g.Params)
+
+	// if user asked to manually override the output path...
+	if slices.Contains(effectiveParams, "-P") || slices.Contains(effectiveParams, "--paths") {
+		if err := ensurePathParamsInRoot(effectiveParams, downloadRoot); err != nil {
+			return nil, err
+		}
+	} else {
+		outputPath := filepath.Join(out.Path, out.Filename)
+
+		if err := ensureSubPath(downloadRoot, outputPath); err != nil {
+			return nil, err
+		}
+
+		effectiveParams = append(effectiveParams, "-o", outputPath)
+	}
+
+	// a cookies file stored through the UI is useless unless yt-dlp is told
+	// about it: wire it in here so that every download of a protected site
+	// (Instagram, private videos, ...) works out of the box
+	if path, ok := storedCookiesFile(); ok && !hasCookiesParam(effectiveParams) {
+		effectiveParams = append(effectiveParams, "--cookies", path)
+	}
+
+	return effectiveParams, nil
+}
+
 func (g *GenericDownloader) Start() error {
 	g.SetPending(true)
 
@@ -123,31 +157,13 @@ func (g *GenericDownloader) Start() error {
 		"ejs:github",
 	}
 
-	// if user asked to manually override the output path...
-	if slices.Contains(g.Params, "-P") || slices.Contains(g.Params, "--paths") {
-		if err := ensurePathParamsInRoot(g.Params, downloadRoot); err != nil {
-			g.progress.Status = internal.StatusErrored
-			return err
-		}
-	} else {
-		outputPath := filepath.Join(out.Path, out.Filename)
-
-		if err := ensureSubPath(downloadRoot, outputPath); err != nil {
-			g.progress.Status = internal.StatusErrored
-			return err
-		}
-
-		g.Params = append(g.Params, "-o", outputPath)
+	effectiveParams, err := g.buildUserParams(downloadRoot, out)
+	if err != nil {
+		g.progress.Status = internal.StatusErrored
+		return err
 	}
 
-	// a cookies file stored through the UI is useless unless yt-dlp is told
-	// about it: wire it in here so that every download of a protected site
-	// (Instagram, private videos, ...) works out of the box
-	if path, ok := storedCookiesFile(); ok && !hasCookiesParam(g.Params) {
-		g.Params = append(g.Params, "--cookies", path)
-	}
-
-	params := append(baseParams, g.Params...)
+	params := append(baseParams, effectiveParams...)
 	params = append(params, "--no-exec")
 
 	slog.Info("requesting download", slog.String("url", g.URL), slog.Any("params", params))

@@ -27,7 +27,12 @@ func CookiesFilePath() string {
 		}
 	}
 
-	return filepath.Join(dir, CookiesFileName)
+	path := filepath.Join(dir, CookiesFileName)
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+
+	return path
 }
 
 // storedCookiesFile reports whether a non empty cookies file exists.
