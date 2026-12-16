@@ -287,6 +287,13 @@ yt-dlp 处理不了的链接现在自动交给 [gallery-dl](https://github.com/m
 | `/p/<id>`、`/reel/<id>`、`/stories/<用户>`、`/explore/tags/<标签>` 及其它站点 | yt-dlp |
 | 手动选择 `yt-dlp` / `gallery-dl`（界面下拉框或 API `downloader` 字段） | 按选择 |
 
+**参数隔离**：UI 里的 yt-dlp 参数（`--no-mtime`、`--write-thumbnail`、`-o` 模板…）语义与 gallery-dl 完全不同，
+自动路由到 gallery-dl 时会**丢弃**这些参数、从干净默认值开始（否则会被 gallery-dl 白名单拒绝，
+任务只显示"查看运行日志"这种无用提示）。手动选择 gallery-dl 时仍按白名单校验你填的参数。
+
+**失败原因一定可见**：gallery-dl / yt-dlp 的每条早期失败路径（参数被拒、路径越界、管道错误、
+二进制缺失、进程无输出退出）都会写入任务快照的 `error` 字段，界面直接显示具体原因而不是通用文案。
+
 **自动回退**：yt-dlp 以「这个工具处理不了」的失败退出时（`Unsupported URL`、`No video formats found`、
 `Unable to extract data`、`Instagram sent an empty media response`），且**尚未落盘任何文件**，
 队列会自动用 gallery-dl 重新排队同一链接，原任务保留并标注「已自动改用 gallery-dl 重新排队」。

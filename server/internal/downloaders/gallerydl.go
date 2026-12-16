@@ -149,6 +149,7 @@ func (g *GalleryDlDownloader) Start() error {
 	sanitized, err := galleryDlArgsSanitizer(g.Params)
 	if err != nil {
 		g.setStatus(internal.StatusErrored)
+		g.setLastError(err.Error())
 		return err
 	}
 	g.Params = sanitized
@@ -166,11 +167,13 @@ func (g *GalleryDlDownloader) Start() error {
 	dest, err := filepath.Abs(out.Path)
 	if err != nil {
 		g.setStatus(internal.StatusErrored)
+		g.setLastError(fmt.Sprintf("invalid destination %q: %v", out.Path, err))
 		return fmt.Errorf("invalid destination %q: %w", out.Path, err)
 	}
 
 	if err := ensureSubPath(root, dest); err != nil {
 		g.setStatus(internal.StatusErrored)
+		g.setLastError(err.Error())
 		return err
 	}
 
@@ -204,6 +207,7 @@ func (g *GalleryDlDownloader) Start() error {
 	if err != nil {
 		cancel()
 		g.setStatus(internal.StatusErrored)
+		g.setLastError(fmt.Sprintf("failed to get a stdout pipe: %v", err))
 		return fmt.Errorf("failed to get a stdout pipe: %w", err)
 	}
 
@@ -211,6 +215,7 @@ func (g *GalleryDlDownloader) Start() error {
 	if err != nil {
 		cancel()
 		g.setStatus(internal.StatusErrored)
+		g.setLastError(fmt.Sprintf("failed to get a stderr pipe: %v", err))
 		return fmt.Errorf("failed to get a stderr pipe: %w", err)
 	}
 
@@ -262,7 +267,10 @@ func (g *GalleryDlDownloader) Start() error {
 	if waitErr != nil {
 		g.setStatus(internal.StatusErrored)
 		if g.LastError() == "" {
-			g.setLastError(waitErr.Error())
+			g.setLastError(fmt.Sprintf(
+				"gallery-dl exited with %v and produced no output; check the binary (%s), the cookies file and the url",
+				waitErr, bin,
+			))
 		}
 		return fmt.Errorf("gallery-dl exited with error: %w", waitErr)
 	}

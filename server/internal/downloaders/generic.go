@@ -126,6 +126,7 @@ func (g *GenericDownloader) Start() error {
 	sanitizedParams, err := argsSanitizer(g.Params)
 	if err != nil {
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(err.Error())
 		return err
 	}
 
@@ -153,6 +154,7 @@ func (g *GenericDownloader) Start() error {
 
 	if err := ensureSubPath(downloadRoot, out.Path); err != nil {
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(err.Error())
 		return err
 	}
 
@@ -176,6 +178,7 @@ func (g *GenericDownloader) Start() error {
 	effectiveParams, err := g.buildUserParams(downloadRoot, out)
 	if err != nil {
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(err.Error())
 		return err
 	}
 
@@ -193,6 +196,7 @@ func (g *GenericDownloader) Start() error {
 	if err != nil {
 		cancel()
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(fmt.Sprintf("failed to get a stdout pipe: %v", err))
 		return fmt.Errorf("failed to get a stdout pipe: %w", err)
 	}
 
@@ -200,12 +204,14 @@ func (g *GenericDownloader) Start() error {
 	if err != nil {
 		cancel()
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(fmt.Sprintf("failed to get a stderr pipe: %v", err))
 		return fmt.Errorf("failed to get a stderr pipe: %w", err)
 	}
 
 	if err := cmd.Start(); err != nil {
 		cancel()
 		g.progress.Status = internal.StatusErrored
+		g.setLastError(fmt.Sprintf("failed to start yt-dlp (%s): %v", config.Instance().Paths.DownloaderPath, err))
 		return fmt.Errorf("failed to start yt-dlp process: %w", err)
 	}
 

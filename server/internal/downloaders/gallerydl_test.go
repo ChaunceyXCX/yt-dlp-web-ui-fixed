@@ -212,9 +212,18 @@ func TestNewForRequest(t *testing.T) {
 		t.Fatalf("auto mode on a normal url must return an auto generic downloader, got %T", auto)
 	}
 
-	profile := NewForRequest("https://www.instagram.com/hannazuki22/", nil, "auto")
-	if _, ok := profile.(*GalleryDlDownloader); !ok {
+	// yt-dlp arguments must not be forwarded to gallery-dl by an automatic route
+	profile := NewForRequest(
+		"https://www.instagram.com/hannazuki22/",
+		[]string{"--no-mtime", "--write-thumbnail"},
+		"auto",
+	)
+	gd, ok := profile.(*GalleryDlDownloader)
+	if !ok {
 		t.Fatalf("an Instagram profile must go to gallery-dl, got %T", profile)
+	}
+	if len(gd.Params) != 0 {
+		t.Fatalf("auto routing must drop the yt-dlp arguments, got %v", gd.Params)
 	}
 
 	forced := NewForRequest("https://www.instagram.com/hannazuki22/", nil, "yt-dlp")
@@ -261,5 +270,61 @@ func TestGenericAutoFlagAndNote(t *testing.T) {
 
 	if g.SavedFilePath() != "" {
 		t.Fatalf("unexpected saved file path: %q", g.SavedFilePath())
+	}
+}
+
+// every early failure must leave a readable message in the task list, otherwise
+// the UI can only show a generic "check the logs" sentence
+func TestGalleryDlFailureAlwaysHasAMessage(t *testing.T) {
+	stub := writeStub(t, "exit 0\n")
+	root := withGalleryDlEnv(t, stub)
+
+	cases := []struct {
+		name   string
+		params []string
+		path   string
+	}{
+		{name: "rejected arguments", params: []string{"--no-mtime"}},
+		{name: "path escape", path: filepath.Join(root, "..", "..", "etc")},
+	}
+
+	for _, tc := range cases {
+		d := NewGalleryDlDownload("https://www.instagram.com/hannazuki22/", tc.params).(*GalleryDlDownloader)
+		if tc.path != "" {
+			d.SetOutput(internal.DownloadOutput{Path: tc.path})
+		}
+
+		if err := d.Start(); err == nil {
+			t.Fatalf("%s: expected an error", tc.name)
+		}
+
+		if strings.TrimSpace(d.LastError()) == "" {
+			t.Fatalf("%s: the failure must be reported in LastError()", tc.name)
+		}
+
+		if d.Status().Error == "" {
+			t.Fatalf("%s: the snapshot must carry the error", tc.name)
+		}
+	}
+}
+
+func TestGenericFailureAlwaysHasAMessage(t *testing.T) {
+	cfg := config.Instance()
+	previous := cfg.Paths
+	t.Cleanup(func() { cfg.Paths = previous })
+	cfg.Paths = config.PathsConfig{DownloadPath: t.TempDir(), DownloaderPath: "/bin/echo"}
+
+	d := NewGenericDownload("https://example.com/v", []string{"--exec", "rm -rf /"}).(*GenericDownloader)
+
+	if err := d.Start(); err == nil {
+		t.Fatal("expected an error")
+	}
+
+	if !strings.Contains(d.LastError(), "not allowed") {
+		t.Fatalf("last error = %q", d.LastError())
+	}
+
+	if d.Status().Error == "" {
+		t.Fatal("the snapshot must carry the error")
 	}
 }

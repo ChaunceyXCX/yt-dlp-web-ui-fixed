@@ -78,7 +78,10 @@ func NewForRequest(rawURL string, params []string, mode string) Downloader {
 		return NewGenericDownload(rawURL, params)
 	default:
 		if PrefersGalleryDl(rawURL) {
-			return NewGalleryDlDownload(rawURL, params)
+			// the caller passed yt-dlp arguments (from the UI): they are
+			// meaningless for gallery-dl and would be rejected by its
+			// whitelist, so an automatic route starts from clean defaults
+			return NewGalleryDlDownload(rawURL, nil)
 		}
 
 		g := NewGenericDownload(rawURL, params).(*GenericDownloader)
