@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -219,6 +220,8 @@ func (s *Service) GetVersion(ctx context.Context) (string, string, error) {
 	case <-ctx.Done():
 		return CURRENT_RPC_VERSION, "", errors.New("requesting yt-dlp version took too long")
 	case res := <-result:
-		return CURRENT_RPC_VERSION, res, nil
+		// `yt-dlp --version` ends with a newline: trimming avoids a stray
+		// "\n" in the UI header and in the JSON payload
+		return CURRENT_RPC_VERSION, strings.TrimSpace(res), nil
 	}
 }

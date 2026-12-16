@@ -161,6 +161,7 @@ logs the actual error instead of a bare "Failed updating yt-dlp".
 - **交互反馈**：自研 Toast（四种语义色 + 自动过期/手动关闭）、空状态、加载态、缩略图与进度条；
 - **设置页** (`console/SettingsPage.tsx`)：分区卡片化 + 开关控件，新增服务器端 Cookies 编辑器（Netscape 格式，带路径提示）与参数模板管理；
 - 设计系统：`console.css`（Tailwind v4 `@theme` token：ink 色阶、等宽数字、焦点环、动效）、`console/ui.tsx` 基础组件库；
+- 修复 `GetVersion` 保留 `yt-dlp --version` 结尾换行（顶栏与 JSON 里多出一个 `\n`）；
 - 修复：`GET /api/v1/cookies` 在尚无 cookies 文件时返回 500（现返回空串 200）、cookies 路径返回绝对路径、`下载归档` 导航因 v4 后端路由被注释（404）而移除、统计曲线定时器被每次轮询重置导致永不采样；
 - 服务端不再把注入的 `-o` / `--cookies` 写回任务参数（否则任务从快照恢复时会报 `param -o not allowed`），并补充回归测试。
 
@@ -347,19 +348,111 @@ work.
 
 ---
 
-## Build from source
+## 本地启动（不用 Docker）
 
-Requirements: Go ≥ 1.26, Node ≥ 20, pnpm.
+### 0. 依赖
+
+| 组件 | 版本 | 说明 |
+|---|---|---|
+| Go | ≥ 1.26 | 编译后端（前端产物会被 `go:embed` 进二进制） |
+| Node + pnpm | ≥ 20 / pnpm 12 | 构建前端 |
+| ffmpeg | 任意近期版本 | yt-dlp 音视频合并 |
+| yt-dlp | 最新版 | 视频站点下载（`pip install -U yt-dlp`） |
+| gallery-dl | 最新版（1.32+） | Instagram 主页 / 图片帖（`pip install -U gallery-dl` 或 `pipx install gallery-dl`） |
 
 ```sh
-make all          # builds the frontend then the Go binary (embedded assets)
-make fe           # frontend only
-go test ./...
+go version && node -v && pnpm -v
+yt-dlp --version && gallery-dl --version && ffmpeg -version | head -1
+```
+
+### 1. 构建
+
+```sh
+git clone https://github.com/ChaunceyXCX/yt-dlp-web-ui-fixed.git
+cd yt-dlp-web-ui-fixed
+
+make all            # = cd frontend && pnpm install && pnpm build，然后 go build -o yt-dlp-webui main.go
+```
+
+> `go build` 依赖 `frontend/dist`（`//go:embed frontend/dist/...`），所以**必须先构建前端**；`make all` 已包含这一步。
+
+### 2. 写配置文件
+
+```sh
+mkdir -p "$HOME/ytdlp-webui"/{downloads,config}
+
+cat > "$HOME/ytdlp-webui/config/config.yml" <<EOF
+server:
+  host: 0.0.0.0
+  port: 3033
+  queue_size: 2            # 并发下载数
+
+paths:
+  download_path: $HOME/ytdlp-webui/downloads     # 下载目录（必须是绝对路径）
+  local_database_path: $HOME/ytdlp-webui/config  # bbolt 数据库 + cookies.txt
+  downloader_path: yt-dlp                        # yt-dlp 可执行文件
+  gallery_dl_path: gallery-dl                    # gallery-dl 可执行文件（IG 主页/图片帖）
+  js_runtime_path: ""                            # 装了 deno 可写 "deno:/usr/bin/deno"
+
+gallery_dl:
+  sleep_request: "6-12"    # gallery-dl 请求间隔（秒），防 429
+
+# 认证默认关闭；需要时取消注释
+# authentication:
+#   require_auth: true
+#   username: admin
+#   password_hash: ""      # 用 ./yt-dlp-webui --hash-password '你的密码' 生成
+EOF
+```
+
+也可以全部用环境变量覆盖（前缀 `APP_`，`.` 换成 `_`）：`APP_SERVER_PORT=3033`、
+`APP_PATHS_DOWNLOAD_PATH=/data/downloads`、`APP_AUTHENTICATION_REQUIRE_AUTH=true`。
+启用认证时务必同时设置 `JWT_SECRET`（`export JWT_SECRET=$(openssl rand -hex 32)`）。
+
+### 3. 启动
+
+```sh
+./yt-dlp-webui --conf "$HOME/ytdlp-webui/config/config.yml"
+# 浏览器打开 http://localhost:3033
+```
+
+后台跑：`nohup ./yt-dlp-webui --conf ... > ytdlp-webui.log 2>&1 &`
+
+### 4. 自检（可选）
+
+```sh
+curl -s http://127.0.0.1:3033/api/v1/version          # {"rpcVersion":..,"ytdlpVersion":"2026.12.12"}
+curl -s http://127.0.0.1:3033/auth/config             # {"require_auth":false,"openid":false,...}
+curl -s http://127.0.0.1:3033/api/v1/cookies          # {"cookies":"","path":"/.../cookies.txt"}
+```
+
+### 5. 开发模式（前端热更新）
+
+```sh
+# 终端 A：后端（先 make fe 生成一次 dist，go:embed 才能编译）
+go run main.go --conf "$HOME/ytdlp-webui/config/config.yml"
+
+# 终端 B：Vite dev server
+cd frontend && pnpm dev          # http://localhost:5173
+
+# 打开 5173 后：设置 → 服务器地址填 localhost、端口填 3033，刷新页面即可连上 3033 的后端
+```
+
+### 6. 本地测试
+
+```sh
+go vet ./... && go test ./... -count=1
 cd frontend && npx tsc --noEmit && pnpm test && pnpm build
 ```
 
-Run `./yt-dlp-webui --conf /path/to/config.yml`. See the sections below for the
-full configuration reference (kept from upstream).
+### 7. 常见问题
+
+- **`gallery-dl` 任务报 `failed to start gallery-dl`**：本机没装或不在 `PATH`；装好后在 `config.yml`
+  里用 **绝对路径** 指定 `paths.gallery_dl_path`（如 `/usr/local/bin/gallery-dl`）。
+- **`download_path` 报 `the provided output path is not valid`**：路径要落在下载目录内，且用绝对路径。
+- **Instagram 主页失败 `HTTP redirect to login page`**：先在「设置 → 站点 Cookies」粘贴浏览器 Cookie
+  （DevTools 的 `k=v; k2=v2` 字符串会自动转 Netscape），再重试。
+- **HTTP 429**：Instagram 对服务器 IP 限流，调大 `gallery_dl.sleep_request` 或给 gallery-dl 参数加 `--proxy`。
 
 ---
 # yt-dlp Web UI
