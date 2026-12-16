@@ -98,30 +98,41 @@ func (s *Service) GetCookies(ctx context.Context) ([]byte, error) {
 	return cookies, nil
 }
 
-func (s *Service) SetCookies(ctx context.Context, cookies string) error {
+// SetCookies stores the cookies file.
+//
+// Both formats are accepted: a Netscape cookies.txt and the `name=value;
+// name2=value2` string copied from Chrome DevTools (which is what most people
+// have at hand). The latter is converted to Netscape format, because that is
+// the only format yt-dlp understands.
+func (s *Service) SetCookies(ctx context.Context, cookies string) (downloaders.CookiesResult, error) {
+	parsed, err := downloaders.ParseCookieInput(cookies)
+	if err != nil {
+		return parsed, err
+	}
+
 	path := downloaders.CookiesFilePath()
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return parsed, err
 	}
 
 	// the file holds session credentials, keep it readable by the service user only
 	fd, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return err
+		return parsed, err
 	}
 
 	defer fd.Close()
 
-	if _, err := fd.WriteString(cookies); err != nil {
-		return err
+	if _, err := fd.WriteString(parsed.Netscape); err != nil {
+		return parsed, err
 	}
 
 	if err := os.Chmod(path, 0o600); err != nil {
-		return err
+		return parsed, err
 	}
 
-	return nil
+	return parsed, nil
 }
 
 func (s *Service) SaveTemplate(ctx context.Context, template *internal.CustomTemplate) error {

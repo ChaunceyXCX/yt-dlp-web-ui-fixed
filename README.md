@@ -99,7 +99,27 @@ logs the actual error instead of a bare "Failed updating yt-dlp".
   (copying a struct with a mutex by value is a vet error and broke token
   caching), and tokens are refreshed slightly before expiry.
 
-### 4. Stored cookies are actually used, and stored safely
+### 4. Cookies: 直接粘贴 Chrome DevTools 字符串，自动转 Netscape
+
+从 DevTools 复制到的是 `k=v; k2=v2` 这样一整行，而 yt-dlp（python `http.cookiejar`）只认 Netscape
+`cookies.txt`，且**文件必须以 `# Netscape HTTP Cookie File` 开头**（否则报
+`does not look like a Netscape format cookies file`）。现在后端 `POST /api/v1/cookies` 会自动识别：
+
+- 已经带表头的 Netscape 文件 → 原样保存（缺表头会自动补上）
+- `Cookie:` 头 / DevTools 的 `name=value; ...` 字符串 → 解析成 Netscape 格式
+- 域名来源优先级：`domain=` 属性 → 文本里的 URL 或单独一行域名 → 按常见 cookie 名推断
+  （`ig_did`/`ds_user_id`/`sessionid` → `.instagram.com`，`SID`/`HSID`/`SSID` → `.youtube.com`，
+  `auth_token`/`ct0` → `.x.com`，`SESSDATA`/`bili_jct` → `.bilibili.com`，`c_user`/`xs` → `.facebook.com`，
+  `tt_webid`/`msToken` → `.tiktok.com` …）
+- `Path`/`Domain`/`Secure`/`HttpOnly` 等 Set-Cookie 属性会被识别（不写进 cookie 行），
+  其余属性（`SameSite`、`Max-Age`…）忽略
+- 解析失败返回 400 并说明原因（例如无法推断域名），不会写出坏文件
+
+响应会返回 `{status, count, domain}`，界面提示"已解析 N 个 cookie（.instagram.com）并保存为 Netscape 格式"，
+并把归一化后的内容回填到文本框。单元测试覆盖了 DevTools 字符串、Set-Cookie 属性、多站点域名推断、
+缺表头补全、非法输入等 8 个用例（`cookie_parse_test.go`）。
+
+### 4b. Stored cookies are actually used, and stored safely
 
 - `cookies.txt` was written to the process working directory and passed to
   yt-dlp as a **relative** path — it was lost on restart and never found by

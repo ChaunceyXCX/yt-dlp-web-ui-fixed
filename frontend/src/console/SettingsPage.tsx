@@ -25,7 +25,8 @@ import { Badge, Button, Panel, SectionTitle, Select, TextInput, Toggle } from '.
 const strings = {
   zh: {
     cookiesTitle: '站点 Cookies',
-    cookiesHint: 'Netscape 格式，保存到服务器 /config/cookies.txt，权限 0600；用于需要登录的站点（如 Instagram 帖子）。',
+    cookiesHint: '两种格式都支持：直接粘贴 Chrome 开发者工具里复制的 Cookie 字符串（k=v; k2=v2），会自动转成 Netscape 格式；也接受 Netscape cookies.txt 文件内容。保存在服务器 /config/cookies.txt（权限 0600），下载时自动注入。',
+    cookiesParsed: (n: number, domain: string) => `已解析 ${n} 个 cookie（${domain}）并保存为 Netscape 格式`,
     cookiesSaved: 'Cookies 已保存（新下载任务自动生效）',
     cookiesSaveFailed: (e: string) => `保存失败：${e}`,
     saveCookies: '保存 Cookies',
@@ -63,7 +64,8 @@ const strings = {
   },
   en: {
     cookiesTitle: 'Site cookies',
-    cookiesHint: 'Netscape format, stored server side as /config/cookies.txt with 0600 permissions; required for sites that need a login (e.g. Instagram posts).',
+    cookiesHint: 'Both formats are accepted: paste the Cookie string copied from Chrome DevTools (k=v; k2=v2) and it is converted to Netscape format, or paste a Netscape cookies.txt file. Stored server side as /config/cookies.txt (0600) and injected into downloads automatically.',
+    cookiesParsed: (n: number, domain: string) => `Parsed ${n} cookies (${domain}) and stored them in Netscape format`,
     cookiesSaved: 'Cookies saved (applied to new downloads)',
     cookiesSaveFailed: (e: string) => `Save failed: ${e}`,
     saveCookies: 'Save cookies',
@@ -140,7 +142,22 @@ function CookiesPanel({ s }: { s: S }) {
         body: JSON.stringify({ cookies: value }),
       })
       if (!res.ok) throw new Error(await res.text())
-      pushMessage(s.cookiesSaved, 'success')
+
+      const parsed = await res.json().catch(() => ({ count: 0, domain: '' }))
+      pushMessage(
+        parsed.count > 0
+          ? s.cookiesParsed(parsed.count, parsed.domain || '—')
+          : s.cookiesSaved,
+        'success',
+      )
+
+      // reload so the textarea shows the normalized Netscape content
+      if (value.trim() !== '') {
+        fetch(`${baseURL}/api/v1/cookies`)
+          .then((r) => (r.ok ? r.json() : { cookies: '' }))
+          .then((data) => setCookies(data.cookies ?? ''))
+          .catch(() => undefined)
+      }
     } catch (e) {
       pushMessage(s.cookiesSaveFailed(e instanceof Error ? e.message : String(e)), 'error')
     } finally {
@@ -162,7 +179,7 @@ function CookiesPanel({ s }: { s: S }) {
           rows={6}
           spellCheck={false}
           disabled={!loaded}
-          placeholder="# Netscape HTTP Cookie File&#10;.instagram.com&#9;TRUE&#9;/&#9;TRUE&#9;0&#9;sessionid&#9;…"
+          placeholder="ig_did=…; ds_user_id=…; sessionid=…   （Chrome DevTools 的 Cookie 字符串，或 Netscape cookies.txt 内容）"
           className="focus-ring num w-full resize-y rounded-lg border border-ink-600 bg-ink-900/70 px-3 py-2 text-[12px] leading-5 text-ink-100 placeholder:text-ink-500"
         />
         <div className="flex gap-2">

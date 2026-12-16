@@ -143,12 +143,22 @@ func (h *Handler) SetCookies() http.HandlerFunc {
 			return
 		}
 
-		if err := h.service.SetCookies(r.Context(), req.Cookies); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		res, err := h.service.SetCookies(r.Context(), req.Cookies)
+		if err != nil {
+			// 400: the pasted text could not be parsed as cookies
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
-		if err := json.NewEncoder(w).Encode("ok"); err != nil {
+		if err := json.NewEncoder(w).Encode(struct {
+			Status string `json:"status"`
+			Count  int    `json:"count"`
+			Domain string `json:"domain,omitempty"`
+		}{
+			Status: "ok",
+			Count:  res.Count,
+			Domain: res.Domain,
+		}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -159,7 +169,7 @@ func (h *Handler) DeleteCookies() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		if err := h.service.SetCookies(r.Context(), ""); err != nil {
+		if _, err := h.service.SetCookies(r.Context(), ""); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
