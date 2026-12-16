@@ -230,20 +230,33 @@ func (g *GalleryDlDownloader) Start() error {
 	}
 	defer stop()
 
+	// cmd.Wait closes the pipes, so every reader must be drained before it is
+	// called: otherwise the last lines (and the files they announce) are lost
+	stdoutDone := make(chan struct{})
 	go func() {
+		defer close(stdoutDone)
+
 		scanner := newScanner(stdout)
 		for scanner.Scan() {
 			g.onStdoutLine(scanner.Text())
 		}
 	}()
 
+	stderrDone := make(chan struct{})
 	go func() {
+		defer close(stderrDone)
+
 		_ = printProcessErrors(stderr, g.Id, g.URL, DownloaderNameGalleryDl, g.setLastError)
 	}()
 
 	started = true
 	g.SetPending(false)
 	g.setStatus(internal.StatusDownloading)
+
+	// per StdoutPipe's contract: all reads must complete before Wait closes the
+	// pipes, otherwise the trailing lines (and the files they announce) are lost
+	<-stdoutDone
+	<-stderrDone
 
 	waitErr := cmd.Wait()
 	if waitErr != nil {
