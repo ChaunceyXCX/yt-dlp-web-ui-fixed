@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fmtBytes, isInstagramProfileUrl, percentNumber } from './data'
+import { fmtBytes, instagramUrlKind, isInstagramProfileUrl, isRateLimited, percentNumber } from './data'
 
 describe('isInstagramProfileUrl', () => {
   it('detects a bare profile url', () => {
@@ -22,6 +22,28 @@ describe('isInstagramProfileUrl', () => {
     expect(isInstagramProfileUrl('https://notinstagram.com/hannazuki22/')).toBe(false)
   })
 
+  it('classifies the url shapes yt-dlp really supports', () => {
+    expect(instagramUrlKind('https://www.instagram.com/p/CxYz123abcd/')).toBe('post')
+    expect(instagramUrlKind('https://www.instagram.com/hannazuki22/reel/CxYz123abcd/')).toBe('post')
+    expect(instagramUrlKind('https://www.instagram.com/stories/hannazuki22/')).toBe('story')
+    expect(instagramUrlKind('https://www.instagram.com/stories/hannazuki22/1234567890/')).toBe('story')
+    expect(instagramUrlKind('https://www.instagram.com/explore/tags/cats/')).toBe('tag')
+    expect(instagramUrlKind('https://www.instagram.com/hannazuki22/')).toBe('profile')
+  })
+
+  it('flags the shapes yt-dlp rejects as Unsupported URL', () => {
+    expect(instagramUrlKind('https://www.instagram.com/hannazuki22/reels/')).toBe('unsupported')
+    expect(instagramUrlKind('https://www.instagram.com/hannazuki22/tagged/')).toBe('unsupported')
+    expect(instagramUrlKind('https://www.instagram.com/hannazuki22/p/')).toBe('unsupported')
+    expect(instagramUrlKind('https://www.instagram.com/accounts/login/')).toBe('unsupported')
+    expect(instagramUrlKind('https://www.instagram.com/reels/audio/123/')).toBe('unsupported')
+    expect(instagramUrlKind('https://www.instagram.com/share/abc/')).toBe('unsupported')
+
+    // yt-dlp matches any single path segment with InstagramUserIE, so /explore
+    // is (wrongly) treated as a profile: keep that behaviour in the classifier
+    expect(instagramUrlKind('https://www.instagram.com/explore/')).toBe('profile')
+  })
+
   it('tolerates empty and malformed urls', () => {
     expect(isInstagramProfileUrl(undefined)).toBe(false)
     expect(isInstagramProfileUrl('')).toBe(false)
@@ -41,6 +63,19 @@ describe('fmtBytes', () => {
     expect(fmtBytes(1024 * 1024 ** 4)).toBe('1.0 PiB')
     expect(fmtBytes(1024 * 1024 ** 5)).toBe('1.0 EiB')
     expect(fmtBytes(Number.MAX_SAFE_INTEGER)).not.toContain('NaN')
+  })
+})
+
+describe('isRateLimited', () => {
+  it('detects a 429 from yt-dlp', () => {
+    expect(isRateLimited('ERROR: [generic] reels: Unable to download webpage: HTTP Error 429: Too Many Requests')).toBe(true)
+    expect(isRateLimited('HTTP Error 429')).toBe(true)
+  })
+
+  it('ignores other errors', () => {
+    expect(isRateLimited('ERROR: Unsupported URL: https://www.instagram.com/x/reels/')).toBe(false)
+    expect(isRateLimited('ERROR: [instagram:user] x: Unable to extract data')).toBe(false)
+    expect(isRateLimited(undefined)).toBe(false)
   })
 })
 

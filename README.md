@@ -247,7 +247,25 @@ statfs 失败会向上返回错误（前端显示 `—` 与"读取失败（检�
 块大小为 0 时回退到 `Frsize`，并补充单元测试；`fmtBytes` 也扩展到 PiB/EiB，
 数值悬停可看到精确字节数（便于用 `df -h /downloads` 核对）。
 
-### 12. Instagram 主页链接为什么必然失败
+### 12. Instagram：哪些链接 yt-dlp 支持，哪些必然失败
+
+对照 yt-dlp 2026.12.12 的 `_VALID_URL` 实测分类：
+
+| 链接形式 | 提取器 | 结果 |
+|---|---|---|
+| `/p/<id>`、`/reel/<id>`、`/tv/<id>`（可带用户名） | `InstagramIE` | ✅ 支持，但**必须带有效 cookies**，否则 `Instagram sent an empty media response` |
+| `/stories/<用户>[/<id>]` | `InstagramStoryIE` | ✅ 支持（需 cookies） |
+| `/explore/tags/<标签>` | `InstagramTagIE` | ✅ 支持 |
+| `/<用户>`（主页） | `InstagramUserIE` | ❌ 上游 `_WORKING = False`，仍抓已移除的 `sharedData`；**带 cookies 也失败** |
+| `/<用户>/reels/`、`/<用户>/tagged/`、`/<用户>/p/`、`/accounts/...`、`/share/...` | 无 | ❌ `Unsupported URL`（或落到 generic 提取器后被 429） |
+
+另外，`HTTP Error 429` 是 Instagram 对**服务器 IP** 的限流，与 cookies 无关：本机实测
+`curl`（浏览器 UA）访问主页返回 302 跳登录、yt-dlp 返回 429，而 `/p/<id>` 返回 200。
+
+控制台据此给出精确提示（而不是只显示红字）：主页 → 建议 gallery-dl；不支持的形式 → 指出应改成
+`/p/<id>` 或 `/reel/<id>`；429 → 提示限流并建议降频或 `--proxy`。提交前也会先行预警。
+
+### 12b. Instagram 主页链接为什么必然失败
 
 即使用最新版 yt-dlp（2026.12.12）也一样：`InstagramUserIE` 仍标着 `_WORKING = False`，
 `_parse_graphql()` 还在抓 `window._sharedData`，而 Instagram 早已从主页 HTML 移除该字段。

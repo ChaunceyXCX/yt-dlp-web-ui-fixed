@@ -5,7 +5,7 @@ import { activeDownloadsState } from '../atoms/downloads'
 import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { RPCResult } from '../types'
-import { fmtEta, fmtSpeed, hostOf, isInstagramProfileUrl, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
+import { fmtEta, fmtSpeed, hostOf, instagramUrlKind, isRateLimited, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, EmptyState, Panel, ProgressBar, Select, TextInput, cx } from './ui'
 
@@ -58,7 +58,9 @@ const strings = {
     noMatchTitle: '没有匹配的任务',
     noMatchHint: '试试切换状态过滤，或清空搜索关键字。',
     genericError: '下载失败：请查看「运行日志」定位原因（常见为链接失效、需要登录 cookies 或提取器暂不支持）。',
-    igProfileHint: '这是 Instagram 主页链接：yt-dlp 的 instagram:user 提取器已被上游标记为不可用（仍依赖 Instagram 已移除的 sharedData）。请改用单条帖子/短视频链接（/p/… 或 /reel/…），并在「设置 → 站点 Cookies」里填入已登录的 cookies。',
+    igProfileHint: '这是 Instagram 主页链接：yt-dlp 的 instagram:user 提取器已被上游标记为不可用（仍依赖 Instagram 已移除的 sharedData），带 cookies 也一样。主页请用 gallery-dl；单条帖子/短视频（/p/… 或 /reel/…）才归 yt-dlp 管。',
+    igUnsupportedHint: 'yt-dlp 没有这种 Instagram 链接形式的提取器（只支持 /p/<id>、/reel/<id>、/stories/<用户>、/explore/tags/<标签> 和主页）。例如 /<用户>/reels/ 会被判为 Unsupported URL，请改成具体的 /reel/<id> 链接。',
+    rateLimitHint: 'Instagram 对当前服务器 IP 限流（HTTP 429），与 cookies 无关：降低提交频率、等待几分钟，或在参数里加 --proxy 走住宅代理。',
   },
   en: {
     filterAll: 'All',
@@ -105,7 +107,9 @@ const strings = {
     noMatchTitle: 'No matching task',
     noMatchHint: 'Try another status filter or clear the search box.',
     genericError: 'Download failed: check the Logs page (expired link, missing cookies or an unsupported extractor are the usual causes).',
-    igProfileHint: 'This is an Instagram profile url: yt-dlp\'s instagram:user extractor is marked broken upstream (it still relies on the sharedData blob Instagram removed). Use a single post/reel link (/p/… or /reel/…) and add your logged-in cookies under Settings → Site cookies.',
+    igProfileHint: 'This is an Instagram profile url: yt-dlp\'s instagram:user extractor is marked broken upstream (it still relies on the sharedData blob Instagram removed), cookies do not help. Use gallery-dl for profiles; only single posts/reels (/p/…, /reel/…) belong to yt-dlp.',
+    igUnsupportedHint: 'yt-dlp has no extractor for this Instagram url shape (only /p/<id>, /reel/<id>, /stories/<user>, /explore/tags/<tag> and bare profiles). /<user>/reels/ for instance is rejected as Unsupported URL: use a concrete /reel/<id> link.',
+    rateLimitHint: 'Instagram is rate limiting this server IP (HTTP 429), cookies are irrelevant: slow down, wait a few minutes, or add --proxy to route through a residential proxy.',
   },
 } as const
 
@@ -150,6 +154,18 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
   const { pushMessage } = useToast()
   const status = taskStatus(task)
   const percent = percentNumber(task.progress.percentage)
+
+  // one actionable hint per failure cause, in order of specificity
+  const hint = (() => {
+    if (status !== 'errored') return undefined
+
+    const kind = instagramUrlKind(taskUrl(task))
+    if (kind === 'profile') return s.igProfileHint
+    if (kind === 'unsupported') return s.igUnsupportedHint
+    if (isRateLimited(task.error)) return s.rateLimitHint
+
+    return undefined
+  })()
 
   const retry = async () => {
     const url = taskUrl(task)
@@ -253,9 +269,9 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
             <p className="num text-[11px] leading-4 break-all text-rose-400/90">
               {task.error || s.genericError}
             </p>
-            {isInstagramProfileUrl(taskUrl(task)) && (
+            {hint && (
               <p className="rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-1.5 text-[11px] leading-4 text-amber-400">
-                {s.igProfileHint}
+                {hint}
               </p>
             )}
           </>

@@ -8,7 +8,7 @@ import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { CustomTemplate, DLFormat, DLMetadata } from '../types'
 import { toFormatArgs } from '../utils'
-import { fmtBytes, isInstagramProfileUrl } from './data'
+import { fmtBytes, instagramUrlKind } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, Panel, Select, Spinner, TextInput, cx } from './ui'
 
@@ -42,6 +42,7 @@ const strings = {
     argsLabel: 'yt-dlp 参数（已做安全校验与引号解析）',
     filenameLabel: '文件名模板',
     igProfileWarning: '检测到 Instagram 主页链接：yt-dlp 的主页提取器上游已不可用，建议改用单条帖子 /p/… 或 /reel/… 链接（并配置 cookies）。',
+    igUnsupportedWarning: '检测到 yt-dlp 不支持的 Instagram 链接形式（如 /<用户>/reels/）：请改成具体的 /p/<id> 或 /reel/<id> 链接。',
   },
   en: {
     applyTemplate: 'Apply a saved argument template',
@@ -72,6 +73,7 @@ const strings = {
     argsLabel: 'yt-dlp arguments (validated, quotes are parsed)',
     filenameLabel: 'Filename template',
     igProfileWarning: 'Instagram profile link detected: yt-dlp\'s profile extractor is broken upstream, use a single post (/p/…) or reel (/reel/…) link instead (with cookies configured).',
+    igUnsupportedWarning: 'Instagram url shape not supported by yt-dlp (e.g. /<user>/reels/): use a concrete /p/<id> or /reel/<id> link.',
   },
 } as const
 
@@ -180,9 +182,12 @@ export default function QuickDownload() {
       return
     }
 
-    // the instagram profile extractor is broken upstream: tell the user before
-    // the task fails instead of letting them wait for the error
-    if (lines.some((l) => isInstagramProfileUrl(l))) {
+    // the instagram profile extractor is broken upstream and some url shapes
+    // have no extractor at all: tell the user before the task fails
+    const kinds = lines.map(instagramUrlKind)
+    if (kinds.includes('unsupported')) {
+      pushMessage(s.igUnsupportedWarning, 'warning')
+    } else if (kinds.includes('profile')) {
       pushMessage(s.igProfileWarning, 'warning')
     }
 

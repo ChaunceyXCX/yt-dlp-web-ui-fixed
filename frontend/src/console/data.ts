@@ -112,30 +112,47 @@ export const pushSpeedSample = (history: number[], speed: number, persist = true
   return next
 }
 /**
- * Detects an Instagram *profile* url.
+ * Classifies an Instagram url against the extractors that yt-dlp actually
+ * ships (checked against 2026.12.12):
  *
- * yt-dlp's instagram:user extractor is marked `_WORKING = False` upstream: it
- * still parses `window._sharedData`, which Instagram removed from profile pages
- * in 2023. Every profile url therefore fails with "Unable to extract data",
- * while single posts/reels use a different extractor that still works.
+ *   InstagramIE       /[user]/(p|tv|reel|reels)/<id>      -> 'post'
+ *   InstagramStoryIE  /stories/<user>[/<id>]             -> 'story'
+ *   InstagramTagIE    /explore/tags/<tag>                -> 'tag'
+ *   InstagramUserIE   /<user>            (_WORKING=False) -> 'profile'
+ *   anything else on instagram.com                       -> 'unsupported'
+ *
+ * 'unsupported' covers /<user>/reels/, /<user>/tagged/, /<user>/p/, /explore,
+ * /accounts/..., /share/... : yt-dlp answers "Unsupported URL" (or falls back
+ * to the generic extractor and gets rate limited), so the UI must say so.
  */
-export const isInstagramProfileUrl = (url: string | undefined): boolean => {
-  if (!url) return false
+export type InstagramUrlKind = 'post' | 'story' | 'tag' | 'profile' | 'unsupported' | null
 
+export const instagramUrlKind = (url: string | undefined): InstagramUrlKind => {
+  if (!url) return null
+
+  let parsed: URL
   try {
-    const parsed = new URL(url)
-    if (!/(^|\.)instagram\.com$/i.test(parsed.hostname)) return false
-
-    const path = parsed.pathname.replace(/\/+$/, '')
-
-    // single post / reel / igtv
-    if (/^\/(p|reel|reels|tv)\/[^/]+$/i.test(path)) return false
-
-    // stories and highlights have their own extractors
-    if (/^\/stories\//i.test(path)) return false
-
-    return /^\/[A-Za-z0-9_.]{1,30}$/.test(path)
+    parsed = new URL(url)
   } catch {
-    return false
+    return null
   }
+
+  if (!/(^|\.)instagram\.com$/i.test(parsed.hostname)) return null
+
+  const path = parsed.pathname.replace(/\/+$/, '')
+
+  if (/^\/(?:[^/]+\/)?(?:p|tv|reel|reels)\/(?!audio\/)[^/]+$/i.test(path)) return 'post'
+  if (/^\/stories\/[^/]+(?:\/\d+)?$/i.test(path)) return 'story'
+  if (/^\/explore\/tags\/[^/]+$/i.test(path)) return 'tag'
+  if (/^\/[^/]{2,}$/.test(path)) return 'profile'
+
+  return 'unsupported'
 }
+
+/** kept for the existing profile check */
+export const isInstagramProfileUrl = (url: string | undefined): boolean =>
+  instagramUrlKind(url) === 'profile'
+
+/** Instagram (or any host) answered 429: the IP/session is rate limited */
+export const isRateLimited = (error: string | undefined): boolean =>
+  !!error && /HTTP Error 429|Too Many Requests/i.test(error)
