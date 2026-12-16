@@ -81,25 +81,19 @@ export default function Downloaded() {
   )()
 
   const fetcherSubfolder = (sub: string) => {
-    const folders = sub.startsWith('/')
-      ? sub.substring(1).split('/')
-      : sub.split('/')
-
-    const relpath = folders.length >= 2
-      ? folders.slice(-(folders.length - 1)).join('/')
-      : folders.pop()
-
-    const _upperLevel = folders.slice(1, -1)
-    const upperLevel = _upperLevel.length === 2
-      ? ['.', ..._upperLevel].join('/')
-      : _upperLevel.join('/')
+    // the backend returns absolute paths and accepts them back as `subdir`
+    // (it validates the path stays inside the download root), so no string
+    // arithmetic is needed here: the old code assumed the download root was a
+    // single path component ("/downloads") and produced doubled paths
+    // ("root" + "root-minus-leading-slash") for any other shape
+    const parent = sub.substring(0, sub.lastIndexOf('/')) || '/'
 
     const task = ffetch<DirectoryEntry[]>(`${serverAddr}/filebrowser/downloaded`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ subdir: relpath })
+      body: JSON.stringify({ subdir: sub })
     })
 
     pipe(
@@ -112,7 +106,7 @@ export default function Downloaded() {
             isVideo: false,
             modTime: '',
             name: '..',
-            path: upperLevel,
+            path: parent,
             size: 0,
           }, ...r.filter(f => f.name !== '')]
           : r.filter(f => f.name !== '')

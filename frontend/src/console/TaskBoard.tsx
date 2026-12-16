@@ -5,7 +5,7 @@ import { activeDownloadsState } from '../atoms/downloads'
 import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { RPCResult } from '../types'
-import { downloaderOf, fmtEta, fmtSpeed, hostOf, instagramUrlKind, isGalleryDl, isRateLimited, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
+import { downloaderOf, fmtEta, fmtSpeed, hostOf, instagramUrlKind, isGalleryDl, isRateLimited, percentNumber, refreshTasks, statusText, statusTone, taskStatus, type TaskStatus } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, EmptyState, Panel, ProgressBar, Select, TextInput, cx } from './ui'
 
@@ -186,6 +186,7 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
     try {
       await client.download({ url, args: retryArgs(task), downloader: downloaderOf(task) })
       pushMessage(s.requeued, 'success')
+      refreshTasks()
     } catch (e) {
       pushMessage(s.retryFailedMsg(errorMessage(e)), 'error')
     }
@@ -244,7 +245,7 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
                 variant="ghost"
                 className="px-2"
                 title={s.stopTitle}
-                onClick={() => void client.kill(task.id).catch((e: Error) => pushMessage(s.stopFailedMsg(e.message), 'error'))}
+                onClick={() => void client.kill(task.id).then(refreshTasks).catch((e: Error) => pushMessage(s.stopFailedMsg(e.message), 'error'))}
               >
                 <Ban size={14} />
               </Button>
@@ -253,7 +254,7 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
               variant="ghost"
               className="px-2 hover:text-rose-400"
               title={s.removeTitle}
-              onClick={() => void client.clear(task.id).catch((e: Error) => pushMessage(s.removeFailedMsg(e.message), 'error'))}
+              onClick={() => void client.clear(task.id).then(refreshTasks).catch((e: Error) => pushMessage(s.removeFailedMsg(e.message), 'error'))}
             >
               <Trash2 size={14} />
             </Button>
@@ -405,6 +406,7 @@ export default function TaskBoard() {
         }
         if (action === 'clear') await client.clear(t.id)
         if (action === 'kill') await client.kill(t.id)
+        // keep the list in sync right away for batch operations too
       } catch {
         failed++
       }
@@ -413,6 +415,7 @@ export default function TaskBoard() {
     const label = action === 'retry' ? s.labelRetry : action === 'kill' ? s.labelStop : s.labelRemove
     pushMessage(failed > 0 ? s.batchPartial(label, failed) : s.batchDone(label, targets.length), failed > 0 ? 'warning' : 'success')
     setSelected(new Set())
+    refreshTasks()
   }
 
   return (
@@ -508,7 +511,10 @@ export default function TaskBoard() {
             className="text-[12px]"
             onClick={() => {
               client.clearCompleted()
-                ?.then(() => pushMessage(s.cleared, 'success'))
+                ?.then(() => {
+                  pushMessage(s.cleared, 'success')
+                  refreshTasks()
+                })
                 .catch((e: Error) => pushMessage(s.clearFailedMsg(e.message), 'error'))
             }}
           >

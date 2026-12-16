@@ -164,3 +164,17 @@ export const isGalleryDl = (task: { downloader_name?: string }): boolean =>
 /** downloader choice to send when retrying an existing task */
 export const downloaderOf = (task: { downloader_name?: string }): 'auto' | 'gallery-dl' =>
   isGalleryDl(task) ? 'gallery-dl' : 'auto'
+
+/** Window event name used to request an immediate task list refresh. */
+export const REFRESH_TASKS_EVENT = 'ytdlp:refresh-tasks'
+
+/**
+ * Asks the socket subscriber to pull the task list right now.
+ *
+ * Call after any mutating action (submit, retry, kill, clear): the poll only
+ * runs every few seconds when the queue is idle, so a fresh task would
+ * otherwise appear with a noticeable delay.
+ */
+export const refreshTasks = (): void => {
+  window.dispatchEvent(new Event(REFRESH_TASKS_EVENT))
+}

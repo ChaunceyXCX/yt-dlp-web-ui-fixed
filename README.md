@@ -326,7 +326,26 @@ docker exec -it <容器> gallery-dl --cookies /config/cookies.txt --sleep-reques
 **测试**：`gallerydl_test.go` 用可执行的 stub 二进制覆盖参数白名单、越界路径、错误捕获、
 文件计数、自动路由与回退判定；前端新增下载器相关单测（共 25 个）。
 
-### 14. Frontend hygiene
+### 14. 文件浏览：路径翻倍修复 + 越权漏洞（v4.2.3）
+
+**Bug**：文件浏览点进子目录报 `no such file or directory`，错误里路径被拼了两遍
+（`…/downloads/` + `…/downloads/instagram`）。原因：后端 `walkDir` 返回**绝对路径**，
+前端 `fetcherSubfolder` 用字符串切割把它转成"相对路径"——该逻辑假设下载根目录只有一层
+（上游 Docker 的 `/downloads`），换成任意其它形状的根（如 `/tmp/docs-home/ytdlp-webui/downloads`）
+就会剥错层级，再把剥剩下的部分拼回根上。
+
+**修复**：前端删掉全部字符串算术，直接把条目的绝对路径作为 `subdir` 回传；
+后端 `resolveInRoot` 统一归一化（相对路径拼根、绝对路径直接用），并校验解析结果必须在下载目录内。
+
+**顺带修掉的越权漏洞**（同一套路径处理）：
+
+- `POST /filebrowser/delete` 接受**任意绝对路径**并直接 `os.Remove` —— 之前可以删下载目录外的任意文件；
+- `GET /filebrowser/v/<b64>`、`/filebrowser/d/<b64>` 的校验用的是 `strings.Contains(dir, root)`
+  子串匹配，兄弟目录（如 `/data/downloads-evil`）可绕过 —— 现改为基于 `filepath.Rel` 的严格包含校验。
+
+`..` 上一级条目改为前端直接取 `dirname`。新增 `handlers_test.go`（根内/相对/绝对/兄弟目录/穿越拒绝）。
+
+### 15. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in

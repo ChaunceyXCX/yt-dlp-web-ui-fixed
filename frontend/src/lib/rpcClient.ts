@@ -130,6 +130,20 @@ export class RPCClient {
     })
   }
 
+  /**
+   * Requests an immediate task list refresh over the websocket.
+   *
+   * Used right after submitting a task: the polling interval can be seconds
+   * long when the queue is idle, and a freshly created task would not show up
+   * until the next tick.
+   */
+  public refreshRunning() {
+    return this.sendHTTP<void>({
+      method: 'Service.Running',
+      params: [],
+    }).then(() => undefined)
+  }
+
   public kill(id: string) {
     return this.sendHTTP({
       method: 'Service.Kill',

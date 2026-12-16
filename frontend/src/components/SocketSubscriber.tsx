@@ -10,6 +10,7 @@ import { useSubscription } from '../hooks/observable'
 import { useToast } from '../hooks/toast'
 import { useI18n } from '../hooks/useI18n'
 import { useRPC } from '../hooks/useRPC'
+import { REFRESH_TASKS_EVENT } from '../console/data'
 import { ProcessStatus } from '../types'
 import { datetimeCompareFunc, isRPCResponse } from '../utils'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
@@ -92,6 +93,16 @@ const SocketSubscriber: React.FC<Props> = () => {
       return () => sub.unsubscribe()
     }
   }, [connected, client, interval])
+
+  // any component can ask for an immediate refresh (task created, retried...):
+  // the polling interval alone makes a fresh task appear seconds late
+  useEffect(() => {
+    const handler = () => {
+      if (connected) client.running()
+    }
+    window.addEventListener(REFRESH_TASKS_EVENT, handler)
+    return () => window.removeEventListener(REFRESH_TASKS_EVENT, handler)
+  }, [connected, client])
 
   return null
 }

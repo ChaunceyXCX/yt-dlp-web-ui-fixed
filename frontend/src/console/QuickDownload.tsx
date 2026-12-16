@@ -8,7 +8,7 @@ import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { CustomTemplate, DLFormat, DLMetadata } from '../types'
 import { toFormatArgs } from '../utils'
-import { fmtBytes, instagramUrlKind } from './data'
+import { fmtBytes, instagramUrlKind, refreshTasks } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, Panel, Select, Spinner, TextInput, cx } from './ui'
 
@@ -225,6 +225,8 @@ export default function QuickDownload() {
       const submitted = lines.length - rejected
       if (submitted > 0) {
         pushMessage(s.submitted(submitted), 'success')
+        // show the fresh tasks immediately instead of waiting for the poll
+        refreshTasks()
       }
       setUrl('')
       setFormats(undefined)

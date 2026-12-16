@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -88,6 +89,46 @@ type ListRequest struct {
 	OrderBy string `json:"orderBy"`
 }
 
+// resolveInRoot resolves a user supplied path and confines it to the download
+// directory.
+//
+// Both shapes are accepted:
+//   - a path relative to the download root ("instagram", "sub/dir")
+//   - an absolute path already inside the root (what walkDir returns, and what
+//     older clients sent back verbatim)
+//
+// Anything that resolves outside the root is rejected: before this check,
+// `subdir: "../../etc"` walked out of the download directory and `DeleteFile`
+// removed arbitrary files.
+func resolveInRoot(root, sub string) (string, error) {
+	root = filepath.Clean(root)
+	if root == "" || root == "." {
+		return "", fmt.Errorf("download path is not configured")
+	}
+
+	target := strings.TrimSpace(sub)
+	if target == "" {
+		target = root
+	}
+
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+
+	target = filepath.Clean(target)
+
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", fmt.Errorf("invalid path %q", sub)
+	}
+
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes the download directory", sub)
+	}
+
+	return target, nil
+}
+
 func ListDownloaded(w http.ResponseWriter, r *http.Request) {
 	root := config.Instance().Paths.DownloadPath
 	req := new(ListRequest)
@@ -97,7 +138,13 @@ func ListDownloaded(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	files, err := walkDir(filepath.Join(root, req.SubDir))
+	target, err := resolveInRoot(root, req.SubDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	files, err := walkDir(target)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -126,7 +173,13 @@ func DeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.Remove(req.Path); err != nil {
+	target, err := resolveInRoot(config.Instance().Paths.DownloadPath, req.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if err := os.Remove(target); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -159,12 +212,13 @@ func SendFile(w http.ResponseWriter, r *http.Request) {
 
 	root := config.Instance().Paths.DownloadPath
 
-	if strings.Contains(filepath.Dir(filepath.Clean(filename)), filepath.Clean(root)) {
-		http.ServeFile(w, r, filename)
+	target, err := resolveInRoot(root, filename)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
 
-	w.WriteHeader(http.StatusUnauthorized)
+	http.ServeFile(w, r, target)
 }
 
 func DownloadFile(w http.ResponseWriter, r *http.Request) {
@@ -191,21 +245,24 @@ func DownloadFile(w http.ResponseWriter, r *http.Request) {
 
 	root := config.Instance().Paths.DownloadPath
 
-	if strings.Contains(filepath.Dir(filepath.Clean(filename)), filepath.Clean(root)) {
-		w.Header().Add("Content-Disposition", "inline; filename=\""+filepath.Base(filename)+"\"")
-		w.Header().Set("Content-Type", "application/octet-stream")
-
-		fd, err := os.Open(filename)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		io.Copy(w, fd)
+	target, err := resolveInRoot(root, filename)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
 
-	w.WriteHeader(http.StatusUnauthorized)
+	w.Header().Add("Content-Disposition", "inline; filename=\""+filepath.Base(target)+"\"")
+	w.Header().Set("Content-Type", "application/octet-stream")
+
+	fd, err := os.Open(target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	defer fd.Close()
+
+	io.Copy(w, fd)
 }
 
 func BulkDownload(mdb *kv.Store) http.HandlerFunc {
