@@ -59,6 +59,8 @@ func main() {
 	v.SetDefault("server.queue_size", runtime.NumCPU())
 	v.SetDefault("paths.download_path", ".")
 	v.SetDefault("paths.downloader_path", "yt-dlp")
+	v.SetDefault("paths.gallery_dl_path", "gallery-dl")
+	v.SetDefault("gallery_dl.sleep_request", "6-12")
 	v.SetDefault("paths.local_database_path", ".")
 	v.SetDefault("logging.log_path", "yt-dlp-webui.log")
 	v.SetDefault("logging.enable_file_logging", false)

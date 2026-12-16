@@ -296,10 +296,15 @@ func consumeLogs(ctx context.Context, logs <-chan []byte, c LogConsumer, d Downl
 }
 
 // printYtDlpErrors drains yt-dlp stderr and logs it.
+func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)) error {
+	return printProcessErrors(stdout, shortId, url, DownloaderNameGeneric, onLine)
+}
+
+// printProcessErrors drains a downloader stderr stream and logs it.
 //
 // Repeated identical lines are logged once and then summarised, so a single
 // recurring failure does not flood the journal with thousands of entries.
-func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)) error {
+func printProcessErrors(stdout io.Reader, shortId, url, name string, onLine func(string)) error {
 	scanner := newScanner(stdout)
 
 	var (
@@ -316,7 +321,8 @@ func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)
 		}
 
 		if repeated > 0 {
-			slog.Warn("previous yt-dlp error repeated",
+			slog.Warn("previous downloader error repeated",
+				slog.String("downloader", name),
 				slog.String("id", shortId),
 				slog.String("url", url),
 				slog.Int("count", repeated),
@@ -330,7 +336,8 @@ func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)
 			onLine(line)
 		}
 
-		slog.Error("yt-dlp process error",
+		slog.Error("downloader process error",
+			slog.String("downloader", name),
 			slog.String("id", shortId),
 			slog.String("url", url),
 			slog.String("err", line),
@@ -338,7 +345,8 @@ func printYtDlpErrors(stdout io.Reader, shortId, url string, onLine func(string)
 	}
 
 	if repeated > 0 {
-		slog.Warn("previous yt-dlp error repeated",
+		slog.Warn("previous downloader error repeated",
+			slog.String("downloader", name),
 			slog.String("id", shortId),
 			slog.String("url", url),
 			slog.Int("count", repeated),

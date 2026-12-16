@@ -134,17 +134,28 @@ func (m *Store) Restore(mq *queue.MessageQueue) {
 
 	for _, snap := range snapshot {
 		var restored downloaders.Downloader
-		if snap.DownloaderName == "generic" {
+
+		switch snap.DownloaderName {
+		case downloaders.DownloaderNameGeneric:
 			d := downloaders.NewGenericDownload("", []string{})
-			err := d.RestoreFromSnapshot(&snap)
-			if err != nil {
+			if err := d.RestoreFromSnapshot(&snap); err != nil {
 				continue
 			}
 			restored = d
-			m.table[snap.Id] = restored
-			if !restored.(*downloaders.GenericDownloader).DownloaderBase.Completed {
-				mq.Publish(restored)
+		case downloaders.DownloaderNameGalleryDl:
+			d := downloaders.NewGalleryDlDownload("", nil)
+			if err := d.RestoreFromSnapshot(&snap); err != nil {
+				continue
 			}
+			restored = d
+		default:
+			continue
+		}
+
+		m.table[snap.Id] = restored
+
+		if !restored.IsCompleted() {
+			mq.Publish(restored)
 		}
 	}
 }

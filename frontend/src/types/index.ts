@@ -66,8 +66,12 @@ export type RPCResult = Readonly<{
   params?: string[]
   /** task url, always populated even when the metadata fetch failed */
   url?: string
-  /** last relevant yt-dlp error line */
+  /** last relevant downloader error line */
   error?: string
+  /** which backend runs the task: "generic" (yt-dlp) or "gallery-dl" */
+  downloader_name?: string
+  /** files written so far (gallery-dl produces many files per task) */
+  files?: number
 }>
 
 export type RPCParams = {

@@ -46,6 +46,10 @@ type GenericDownloader struct {
 
 	logConsumer LogConsumer
 
+	// Auto is set when the task was created in "auto" mode: a failure that
+	// means "yt-dlp cannot handle this url" may then be retried with gallery-dl
+	Auto bool
+
 	// mu guards lastError, which is written by the stderr reader goroutine and
 	// read by Status() from the RPC/polling goroutines
 	mu        sync.Mutex
@@ -220,7 +224,7 @@ func (g *GenericDownloader) Start() error {
 	go consumeLogs(ctx, logs, g.logConsumer, g)
 
 	go func() {
-		err := printYtDlpErrors(stderr, g.Id, g.URL, g.setLastError)
+		err := printProcessErrors(stderr, g.Id, g.URL, DownloaderNameGeneric, g.setLastError)
 		if err != nil {
 			stop()
 		}
@@ -271,6 +275,27 @@ func (g *GenericDownloader) LastError() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.lastError
+}
+
+// AppendErrorNote adds a human readable note to the error shown in the UI.
+func (g *GenericDownloader) AppendErrorNote(note string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.lastError == "" {
+		g.lastError = note
+		return
+	}
+
+	g.lastError += " ｜ " + note
+}
+
+// SavedFilePath returns the path written by the postprocessor, if any.
+func (g *GenericDownloader) SavedFilePath() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.output.SavedFilePath
 }
 
 func (g *GenericDownloader) Status() internal.ProcessSnapshot {

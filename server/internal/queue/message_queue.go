@@ -11,13 +11,25 @@ import (
 	"github.com/marcopiovanello/yt-dlp-web-ui/v4/server/internal/metadata"
 )
 
+// DownloadStore is the subset of the kv store the queue needs to register a
+// task it creates itself (automatic fallback), without importing kv (which
+// imports this package).
+type DownloadStore interface {
+	Set(d downloaders.Downloader) string
+}
+
 type MessageQueue struct {
 	concurrency   int
 	downloadQueue chan downloaders.Downloader
 	metadataQueue chan downloaders.Downloader
+	store         DownloadStore
 	ctx           context.Context
 	cancel        context.CancelFunc
 }
+
+// SetStore registers the task store so that tasks created by the queue itself
+// (fallback) show up in the task list.
+func (m *MessageQueue) SetStore(s DownloadStore) { m.store = s }
 
 func NewMessageQueue() (*MessageQueue, error) {
 	qs := config.Instance().Server.QueueSize
@@ -94,9 +106,48 @@ func (m *MessageQueue) downloadWorker(workerId int) {
 
 				p.SetPending(false)
 				p.SetProgress(internal.DownloadProgress{Status: internal.StatusErrored})
+
+				m.tryGalleryDlFallback(p)
 			}
 		}
 	}
+}
+
+// tryGalleryDlFallback re-queues a failed yt-dlp task with gallery-dl when the
+// failure means "yt-dlp cannot handle this url" (Instagram profile, image only
+// post, unsupported url shape) and nothing was downloaded.
+func (m *MessageQueue) tryGalleryDlFallback(p downloaders.Downloader) {
+	g, ok := p.(*downloaders.GenericDownloader)
+	if !ok || !g.Auto {
+		return
+	}
+
+	if !downloaders.ShouldFallbackToGalleryDl(g.LastError(), g.SavedFilePath()) {
+		return
+	}
+
+	if m.store == nil {
+		slog.Warn("gallery-dl fallback skipped: no task store registered")
+		return
+	}
+
+	g.AppendErrorNote("已自动改用 gallery-dl 重新排队")
+
+	// yt-dlp arguments are meaningless for gallery-dl: start from its defaults
+	next := downloaders.NewGalleryDlDownload(g.GetUrl(), nil)
+
+	if id := m.store.Set(next); id == "" {
+		slog.Warn("gallery-dl fallback could not register the task")
+		return
+	}
+
+	slog.Info("retrying with gallery-dl",
+		slog.String("url", g.GetUrl()),
+		slog.String("previous_id", g.GetId()),
+		slog.String("id", next.GetId()),
+	)
+
+	m.Publish(next)
 }
 
 func (m *MessageQueue) metadataWorker() {

@@ -106,6 +106,8 @@ func Run(ctx context.Context, rc *RunConfig) error {
 	if err != nil {
 		return err
 	}
+	// lets the queue register tasks it creates itself (gallery-dl fallback)
+	mq.SetStore(mdb)
 	mq.SetupConsumers()
 	go mdb.Restore(mq)
 	go mdb.EventListener()

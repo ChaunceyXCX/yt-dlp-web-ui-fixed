@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fmtBytes, instagramUrlKind, isInstagramProfileUrl, isRateLimited, percentNumber } from './data'
+import { downloaderOf, fmtBytes, instagramUrlKind, isGalleryDl, isInstagramProfileUrl, isRateLimited, percentNumber } from './data'
 
 describe('isInstagramProfileUrl', () => {
   it('detects a bare profile url', () => {
@@ -85,5 +85,19 @@ describe('percentNumber', () => {
     expect(percentNumber('')).toBe(0)
     expect(percentNumber(undefined)).toBe(0)
     expect(percentNumber('N/A')).toBe(0)
+  })
+})
+
+describe('downloader helpers', () => {
+  it('detects gallery-dl tasks', () => {
+    expect(isGalleryDl({ downloader_name: 'gallery-dl' })).toBe(true)
+    expect(isGalleryDl({ downloader_name: 'generic' })).toBe(false)
+    expect(isGalleryDl({})).toBe(false)
+  })
+
+  it('retries a task with the downloader it was created with', () => {
+    expect(downloaderOf({ downloader_name: 'gallery-dl' })).toBe('gallery-dl')
+    expect(downloaderOf({ downloader_name: 'generic' })).toBe('auto')
+    expect(downloaderOf({})).toBe('auto')
   })
 })

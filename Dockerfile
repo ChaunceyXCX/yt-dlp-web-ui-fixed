@@ -33,11 +33,14 @@ FROM python:3-alpine
 
 RUN apk update && \
     apk add ffmpeg ca-certificates curl wget gnutls deno --no-cache && \
-    pip install --break-system-packages "yt-dlp[default,curl-cffi,mutagen,pycryptodomex,phantomjs,secretstorage]"
+    pip install --break-system-packages "yt-dlp[default,curl-cffi,mutagen,pycryptodomex,phantomjs,secretstorage]" gallery-dl
 
 # yt-dlp is installed through pip, so "Update yt-dlp" in the UI updates it
 # through pip as well (see server/updater). YTDLP_WEBUI_PYTHON can override the
 # interpreter used for that update.
+#
+# gallery-dl handles what yt-dlp cannot: Instagram profiles, image only posts
+# and other gallery sites. It shares the same cookies file and task list.
 ENV YTDLP_WEBUI_PYTHON="python3"
 
 VOLUME /downloads /config

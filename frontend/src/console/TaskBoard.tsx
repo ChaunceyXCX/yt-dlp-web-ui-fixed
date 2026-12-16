@@ -5,7 +5,7 @@ import { activeDownloadsState } from '../atoms/downloads'
 import { useToast } from '../hooks/toast'
 import { useRPC } from '../hooks/useRPC'
 import type { RPCResult } from '../types'
-import { fmtEta, fmtSpeed, hostOf, instagramUrlKind, isRateLimited, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
+import { downloaderOf, fmtEta, fmtSpeed, hostOf, instagramUrlKind, isGalleryDl, isRateLimited, percentNumber, statusText, statusTone, taskStatus, type TaskStatus } from './data'
 import { useConsoleLang } from './i18n'
 import { Badge, Button, EmptyState, Panel, ProgressBar, Select, TextInput, cx } from './ui'
 
@@ -61,6 +61,8 @@ const strings = {
     igProfileHint: '这是 Instagram 主页链接：yt-dlp 的 instagram:user 提取器已被上游标记为不可用（仍依赖 Instagram 已移除的 sharedData），带 cookies 也一样。主页请用 gallery-dl；单条帖子/短视频（/p/… 或 /reel/…）才归 yt-dlp 管。',
     igUnsupportedHint: 'yt-dlp 没有这种 Instagram 链接形式的提取器（只支持 /p/<id>、/reel/<id>、/stories/<用户>、/explore/tags/<标签> 和主页）。例如 /<用户>/reels/ 会被判为 Unsupported URL，请改成具体的 /reel/<id> 链接。',
     rateLimitHint: 'Instagram 对当前服务器 IP 限流（HTTP 429），与 cookies 无关：降低提交频率、等待几分钟，或在参数里加 --proxy 走住宅代理。',
+    filesCount: (n: number) => `已落盘 ${n} 个文件`,
+    galleryDlBadge: 'gallery-dl',
   },
   en: {
     filterAll: 'All',
@@ -110,6 +112,8 @@ const strings = {
     igProfileHint: 'This is an Instagram profile url: yt-dlp\'s instagram:user extractor is marked broken upstream (it still relies on the sharedData blob Instagram removed), cookies do not help. Use gallery-dl for profiles; only single posts/reels (/p/…, /reel/…) belong to yt-dlp.',
     igUnsupportedHint: 'yt-dlp has no extractor for this Instagram url shape (only /p/<id>, /reel/<id>, /stories/<user>, /explore/tags/<tag> and bare profiles). /<user>/reels/ for instance is rejected as Unsupported URL: use a concrete /reel/<id> link.',
     rateLimitHint: 'Instagram is rate limiting this server IP (HTTP 429), cookies are irrelevant: slow down, wait a few minutes, or add --proxy to route through a residential proxy.',
+    filesCount: (n: number) => `${n} file(s) written`,
+    galleryDlBadge: 'gallery-dl',
   },
 } as const
 
@@ -154,10 +158,15 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
   const { pushMessage } = useToast()
   const status = taskStatus(task)
   const percent = percentNumber(task.progress.percentage)
+  const galleryDl = isGalleryDl(task)
 
   // one actionable hint per failure cause, in order of specificity
   const hint = (() => {
     if (status !== 'errored') return undefined
+
+    if (galleryDl) {
+      return isRateLimited(task.error) ? s.rateLimitHint : undefined
+    }
 
     const kind = instagramUrlKind(taskUrl(task))
     if (kind === 'profile') return s.igProfileHint
@@ -175,7 +184,7 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
     }
 
     try {
-      await client.download({ url, args: retryArgs(task) })
+      await client.download({ url, args: retryArgs(task), downloader: downloaderOf(task) })
       pushMessage(s.requeued, 'success')
     } catch (e) {
       pushMessage(s.retryFailedMsg(errorMessage(e)), 'error')
@@ -215,6 +224,7 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-400">
               <Badge tone={statusTone[status]}>{statusText(status, lang)}</Badge>
+              {galleryDl && <Badge tone="accent">{s.galleryDlBadge}</Badge>}
               <span className="num">{hostOf(taskUrl(task))}</span>
               {task.info.resolution && <span className="num">{task.info.resolution}</span>}
               {status === 'downloading' && (
@@ -252,16 +262,20 @@ const TaskRow = memo(function TaskRow({ task, selected, onSelect, s, lang }: {
 
         {(status === 'downloading' || status === 'pending') && (
           <div className="flex items-center gap-3">
-            <ProgressBar value={status === 'pending' ? 0 : percent} indeterminate={status === 'pending'} />
+            <ProgressBar
+              value={status === 'pending' ? 0 : percent}
+              // gallery-dl has no percentage: it just writes file after file
+              indeterminate={status === 'pending' || galleryDl}
+            />
             <span className="num w-14 shrink-0 text-right text-[11px] text-ink-300">
-              {status === 'pending' ? s.waiting : `${percent.toFixed(1)}%`}
+              {status === 'pending' ? s.waiting : galleryDl ? s.filesCount(task.files ?? 0) : `${percent.toFixed(1)}%`}
             </span>
           </div>
         )}
 
         {status === 'completed' && task.output.savedFilePath && (
           <p className="num truncate text-[11px] text-ink-500" title={task.output.savedFilePath}>
-            → {task.output.savedFilePath}
+            {galleryDl ? s.filesCount(task.files ?? 0) + ' · ' : '→ '}{task.output.savedFilePath}
           </p>
         )}
         {status === 'errored' && (
@@ -387,7 +401,7 @@ export default function TaskBoard() {
         if (action === 'retry') {
           const url = taskUrl(t)
           if (!url) throw new Error(s.missingUrl)
-          await client.download({ url, args: retryArgs(t) })
+          await client.download({ url, args: retryArgs(t), downloader: downloaderOf(t) })
         }
         if (action === 'clear') await client.clear(t.id)
         if (action === 'kill') await client.kill(t.id)

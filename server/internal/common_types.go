@@ -43,8 +43,11 @@ type ProcessSnapshot struct {
 	// URL is always populated, even when the metadata fetch failed: the UI must
 	// be able to list (and retry) a task whose info is still empty
 	URL string `json:"url"`
-	// Error is the last relevant yt-dlp error line, shown in the task list
+	// Error is the last relevant downloader error line, shown in the task list
 	Error string `json:"error,omitempty"`
+	// Files counts the files written by a downloader that produces many files
+	// per task (gallery-dl)
+	Files int `json:"files,omitempty"`
 }
 
 // struct representing the current status of the memoryDB
@@ -65,6 +68,8 @@ type DownloadRequest struct {
 	Path   string   `json:"path"`
 	Rename string   `json:"rename"`
 	Params []string `json:"params"`
+	// Downloader selects the backend: "auto" (default), "yt-dlp" or "gallery-dl"
+	Downloader string `json:"downloader,omitempty"`
 }
 
 // struct representing request of creating a netscape cookies file

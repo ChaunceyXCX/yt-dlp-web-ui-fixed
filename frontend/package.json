@@ -1,6 +1,6 @@
 {
   "name": "yt-dlp-webui",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Frontend compontent of yt-dlp-webui",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

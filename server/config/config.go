@@ -7,14 +7,15 @@ import (
 )
 
 type Config struct {
-	Server         ServerConfig   `mapstructure:"server"`
-	Logging        LoggingConfig  `mapstructure:"logging"`
-	Paths          PathsConfig    `mapstructure:"paths"`
-	Authentication AuthConfig     `mapstructure:"authentication"`
-	OpenId         OpenIdConfig   `mapstructure:"openid"`
-	Frontend       FrontendConfig `mapstructure:"frontend"`
-	AutoArchive    bool           `mapstructure:"auto_archive"`
-	Twitch         TwitchConfig   `mapstructure:"twitch"`
+	Server         ServerConfig    `mapstructure:"server"`
+	Logging        LoggingConfig   `mapstructure:"logging"`
+	Paths          PathsConfig     `mapstructure:"paths"`
+	Authentication AuthConfig      `mapstructure:"authentication"`
+	OpenId         OpenIdConfig    `mapstructure:"openid"`
+	Frontend       FrontendConfig  `mapstructure:"frontend"`
+	AutoArchive    bool            `mapstructure:"auto_archive"`
+	Twitch         TwitchConfig    `mapstructure:"twitch"`
+	GalleryDl      GalleryDlConfig `mapstructure:"gallery_dl"`
 	path           string
 }
 
@@ -35,6 +36,15 @@ type PathsConfig struct {
 	DownloaderPath    string `mapstructure:"downloader_path"`
 	LocalDatabasePath string `mapstructure:"local_database_path"`
 	JSRuntimePath     string `mapstructure:"js_runtime_path"`
+	// GalleryDlPath is the gallery-dl executable used for the urls yt-dlp
+	// cannot handle (Instagram profiles, image only posts, ...)
+	GalleryDlPath string `mapstructure:"gallery_dl_path"`
+}
+
+// GalleryDlConfig holds the defaults applied to every gallery-dl task.
+type GalleryDlConfig struct {
+	// SleepRequest is passed as --sleep-request, e.g. "6-12" (seconds range)
+	SleepRequest string `mapstructure:"sleep_request"`
 }
 
 type AuthConfig struct {
@@ -81,6 +91,7 @@ func Instance() *Config {
 		instanceOnce.Do(func() {
 			instance = &Config{}
 			instance.Twitch.CheckInterval = time.Minute * 5
+			instance.GalleryDl.SleepRequest = "6-12"
 		})
 	}
 	return instance

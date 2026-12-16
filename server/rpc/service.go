@@ -29,7 +29,9 @@ type NoArgs struct{}
 // Exec spawns a Process.
 // The result of the execution is the newly spawned process Id.
 func (s *Service) Exec(args internal.DownloadRequest, result *string) error {
-	d := downloaders.NewGenericDownload(args.URL, args.Params)
+	// "auto" (default) picks gallery-dl for the urls yt-dlp cannot handle and
+	// allows an automatic fallback when a yt-dlp task gives up
+	d := downloaders.NewForRequest(args.URL, args.Params, args.Downloader)
 	d.SetOutput(internal.DownloadOutput{
 		Path:     args.Path,
 		Filename: args.Rename,

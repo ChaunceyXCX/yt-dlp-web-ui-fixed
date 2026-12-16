@@ -274,7 +274,51 @@ statfs 失败会向上返回错误（前端显示 `—` 与"读取失败（检�
 - 提交主页链接（`instagram.com/<user>/`）时先给出黄色警告；
 - 任务失败行额外显示可操作提示：改用单条帖子/短视频链接（`/p/…`、`/reel/…`，由另一个仍可用的提取器处理），并在「设置 → 站点 Cookies」填入已登录 cookies。
 
-### 13. Frontend hygiene
+### 13. gallery-dl 协同工作（v4.2.0）
+
+yt-dlp 处理不了的链接现在自动交给 [gallery-dl](https://github.com/mikf/gallery-dl)：它和 yt-dlp 并列成为第二个
+下载器，**共用同一任务队列、同一任务列表、同一份 cookies**（`/config/cookies.txt`）。
+
+**自动路由**（`server/internal/downloaders/routing.go`，默认模式 `auto`）：
+
+| 链接 | 交给谁 |
+|---|---|
+| Instagram `/<用户>/`（主页）、`/<用户>/reels/`、`/accounts/…`、`/share/…` 等 yt-dlp 无提取器的形式 | **gallery-dl** |
+| `/p/<id>`、`/reel/<id>`、`/stories/<用户>`、`/explore/tags/<标签>` 及其它站点 | yt-dlp |
+| 手动选择 `yt-dlp` / `gallery-dl`（界面下拉框或 API `downloader` 字段） | 按选择 |
+
+**自动回退**：yt-dlp 以「这个工具处理不了」的失败退出时（`Unsupported URL`、`No video formats found`、
+`Unable to extract data`、`Instagram sent an empty media response`），且**尚未落盘任何文件**，
+队列会自动用 gallery-dl 重新排队同一链接，原任务保留并标注「已自动改用 gallery-dl 重新排队」。
+429 限流不会触发回退（换工具也没用）。
+
+**实现要点**：
+
+- 新增 `GalleryDlDownloader`，实现与 yt-dlp 相同的 `Downloader` 接口（Start/Stop/Status/快照恢复），
+  任务列表里带 `gallery-dl` 徽标；gallery-dl 没有百分比进度，显示为不确定进度条 + 已落盘文件数；
+- 目标目录固定 `--dest <下载目录>` 并做 `filepath.Rel` 越界校验；默认注入 `--sleep-request 6-12`
+  （可在 `gallery_dl.sleep_request` 配置），cookies 复用同一份文件；
+- 参数白名单：允许 `--range/--filter/--include/--exclude/--sleep-request/--proxy/--user-agent/--referer/--retries/--timeout/--filename/--write-metadata/--videos/--images/--captions/--skip` 等，
+  明确拒绝 `--exec`、`--postprocessor`、`-o/--option`、`--config`、`--archive`、`-d/--dest` 等能执行命令或越界写文件的值；
+- 二进制路径 `paths.gallery_dl_path`（默认 `gallery-dl`，容器里已随镜像安装），缺失时任务直接报错并说明原因；
+- 快照恢复支持 `gallery-dl` 类型任务；重试按钮会沿用原任务的下载器。
+
+**界面**：新建下载右侧「下载器」下拉（自动（推荐）/ yt-dlp / gallery-dl）；任务行显示 `gallery-dl` 徽标、
+`已落盘 N 个文件`；gallery-dl 任务失败时不再显示「yt-dlp 提取器不可用」这类只针对 yt-dlp 的提示。
+
+**容器**：`Dockerfile` 增加 `pip install gallery-dl`；`gallery-dl` 可直接用同一份 cookies 抓主页/图片帖：
+
+```sh
+# 界面上直接贴主页链接即可（自动走 gallery-dl）
+# 或命令行（容器内）
+docker exec -it <容器> gallery-dl --cookies /config/cookies.txt --sleep-request 8 \
+  -d /downloads "https://www.instagram.com/<user>/"
+```
+
+**测试**：`gallerydl_test.go` 用可执行的 stub 二进制覆盖参数白名单、越界路径、错误捕获、
+文件计数、自动路由与回退判定；前端新增下载器相关单测（共 25 个）。
+
+### 14. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in

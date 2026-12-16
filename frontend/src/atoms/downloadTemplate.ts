@@ -17,6 +17,12 @@ export const cookiesTemplateState = atom<Promise<string>>(async (get) => {
   return `--cookies="${path}"`
 })
 
+/** which backend new tasks use: auto (default), yt-dlp or gallery-dl */
+export const downloaderState = atomWithStorage<'auto' | 'yt-dlp' | 'gallery-dl'>(
+  'downloader',
+  (localStorage.getItem('downloader') as 'auto' | 'yt-dlp' | 'gallery-dl') || 'auto'
+)
+
 export const customArgsState = atomWithStorage(
   'customArgs',
   localStorage.getItem('customArgs') ?? ''

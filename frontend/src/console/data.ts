@@ -156,3 +156,11 @@ export const isInstagramProfileUrl = (url: string | undefined): boolean =>
 /** Instagram (or any host) answered 429: the IP/session is rate limited */
 export const isRateLimited = (error: string | undefined): boolean =>
   !!error && /HTTP Error 429|Too Many Requests/i.test(error)
+
+/** gallery-dl tasks produce many files and have no percentage progress */
+export const isGalleryDl = (task: { downloader_name?: string }): boolean =>
+  task.downloader_name === 'gallery-dl'
+
+/** downloader choice to send when retrying an existing task */
+export const downloaderOf = (task: { downloader_name?: string }): 'auto' | 'gallery-dl' =>
+  isGalleryDl(task) ? 'gallery-dl' : 'auto'

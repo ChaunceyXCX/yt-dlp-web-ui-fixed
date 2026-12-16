@@ -4,12 +4,15 @@ import { sanitizeDownloadArgs } from './args'
 
 import { WebSocketSubject, webSocket } from 'rxjs/webSocket'
 
+export type DownloaderChoice = 'auto' | 'yt-dlp' | 'gallery-dl'
+
 type DownloadRequestArgs = {
   url: string,
   args: string,
   pathOverride?: string,
   renameTo?: string,
   playlist?: boolean
+  downloader?: DownloaderChoice
 }
 
 export class RPCClient {
@@ -92,6 +95,7 @@ export class RPCClient {
           Params: params,
           Path: req.pathOverride,
           Rename: req.renameTo || rename,
+          Downloader: req.downloader ?? 'auto',
         }]
       })
     }
@@ -103,6 +107,7 @@ export class RPCClient {
         Params: params,
         Path: req.pathOverride,
         Rename: req.renameTo || rename,
+        Downloader: req.downloader ?? 'auto',
       }]
     })
   }

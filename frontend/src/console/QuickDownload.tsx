@@ -1,7 +1,7 @@
 import { ClipboardPaste, ChevronDown, ListPlus, ScanSearch, Send, X } from 'lucide-react'
 import { useAtom, useAtomValue } from 'jotai'
 import { Suspense, useMemo, useState } from 'react'
-import { customArgsState, filenameTemplateState, savedTemplatesState } from '../atoms/downloadTemplate'
+import { customArgsState, downloaderState, filenameTemplateState, savedTemplatesState } from '../atoms/downloadTemplate'
 import { settingsState } from '../atoms/settings'
 import { connectedState } from '../atoms/status'
 import { useToast } from '../hooks/toast'
@@ -41,6 +41,11 @@ const strings = {
     advanced: '高级参数',
     argsLabel: 'yt-dlp 参数（已做安全校验与引号解析）',
     filenameLabel: '文件名模板',
+    downloaderLabel: '下载器',
+    downloaderAuto: '自动（推荐）',
+    downloaderAutoHint: 'Instagram 主页等 yt-dlp 处理不了的链接自动交给 gallery-dl；yt-dlp 失败时也会自动回退',
+    downloaderYtDlp: 'yt-dlp',
+    downloaderGalleryDl: 'gallery-dl',
     igProfileWarning: '检测到 Instagram 主页链接：yt-dlp 的主页提取器上游已不可用，建议改用单条帖子 /p/… 或 /reel/… 链接（并配置 cookies）。',
     igUnsupportedWarning: '检测到 yt-dlp 不支持的 Instagram 链接形式（如 /<用户>/reels/）：请改成具体的 /p/<id> 或 /reel/<id> 链接。',
   },
@@ -72,6 +77,11 @@ const strings = {
     advanced: 'Advanced',
     argsLabel: 'yt-dlp arguments (validated, quotes are parsed)',
     filenameLabel: 'Filename template',
+    downloaderLabel: 'Downloader',
+    downloaderAuto: 'Auto (recommended)',
+    downloaderAutoHint: 'Links yt-dlp cannot handle (Instagram profiles) go to gallery-dl automatically, with a fallback when yt-dlp gives up',
+    downloaderYtDlp: 'yt-dlp',
+    downloaderGalleryDl: 'gallery-dl',
     igProfileWarning: 'Instagram profile link detected: yt-dlp\'s profile extractor is broken upstream, use a single post (/p/…) or reel (/reel/…) link instead (with cookies configured).',
     igUnsupportedWarning: 'Instagram url shape not supported by yt-dlp (e.g. /<user>/reels/): use a concrete /p/<id> or /reel/<id> link.',
   },
@@ -156,6 +166,7 @@ export default function QuickDownload() {
   const settings = useAtomValue(settingsState)
   const [customArgs, setCustomArgs] = useAtom(customArgsState)
   const [filenameTemplate, setFilenameTemplate] = useAtom(filenameTemplateState)
+  const [downloader, setDownloader] = useAtom(downloaderState)
 
   const [url, setUrl] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -203,6 +214,7 @@ export default function QuickDownload() {
             url: line,
             args: buildArgs(),
             renameTo: settings.fileRenaming ? filenameTemplate : '',
+            downloader,
           })
         } catch (e) {
           rejected++
@@ -308,6 +320,14 @@ export default function QuickDownload() {
             {loadingFormats ? <Spinner /> : <ScanSearch size={14} />} {s.resolve}
           </Button>
           <span className="ml-auto hidden text-[11px] text-ink-500 sm:inline">{s.shortcut}</span>
+          <label className="flex items-center gap-1.5 text-[12px] text-ink-400" title={downloader === 'auto' ? s.downloaderAutoHint : undefined}>
+            {s.downloaderLabel}
+            <Select value={downloader} onChange={(e) => setDownloader(e.target.value as typeof downloader)}>
+              <option value="auto">{s.downloaderAuto}</option>
+              <option value="yt-dlp">{s.downloaderYtDlp}</option>
+              <option value="gallery-dl">{s.downloaderGalleryDl}</option>
+            </Select>
+          </label>
           <button
             onClick={() => setShowAdvanced((v) => !v)}
             className="flex cursor-pointer items-center gap-1 text-[12px] text-ink-400 hover:text-pulse-300"
