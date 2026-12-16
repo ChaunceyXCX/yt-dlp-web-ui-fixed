@@ -65,8 +65,259 @@ type CookiesResult struct {
 	// Domain is the domain the cookies were attributed to (empty when the
 	// input was already in Netscape format with multiple domains).
 	Domain string
-	// Count is the number of cookie entries.
+	// Count is the number of cookie entries in the incoming payload.
 	Count int
+	// Added / Updated describe an incremental merge against the cookies
+	// already stored on the server.
+	Added   int
+	Updated int
+	// Total is the number of entries in the resulting file.
+	Total int
+}
+
+// cookieEntry is a single parsed cookie, independent of the input format.
+type cookieEntry struct {
+	Domain            string // with a leading dot, without the #HttpOnly_ prefix
+	IncludeSubdomains bool
+	Path              string
+	Secure            bool
+	Expires           string
+	Name              string
+	Value             string
+	HttpOnly          bool
+}
+
+// parseCookieEntries parses either format into entries.
+//
+// The second return value is the domain inferred for a `k=v; k=v` payload
+// (empty for Netscape input, which carries per-entry domains).
+func parseCookieEntries(raw string) ([]cookieEntry, string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, "", nil
+	}
+
+	if looksLikeNetscape(raw) {
+		var entries []cookieEntry
+
+		for _, line := range strings.Split(raw, "\n") {
+			line = strings.TrimRight(line, "\r")
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "#HttpOnly_") {
+				continue
+			}
+
+			httpOnly := false
+			if strings.HasPrefix(line, "#HttpOnly_") {
+				httpOnly = true
+				line = strings.TrimPrefix(line, "#HttpOnly_")
+			}
+
+			fields := strings.Split(line, "\t")
+			if len(fields) < 7 {
+				continue
+			}
+
+			entries = append(entries, cookieEntry{
+				Domain:            fields[0],
+				IncludeSubdomains: strings.EqualFold(fields[1], "TRUE"),
+				Path:              fields[2],
+				Secure:            strings.EqualFold(fields[3], "TRUE"),
+				Expires:           fields[4],
+				Name:              fields[5],
+				Value:             fields[6],
+				HttpOnly:          httpOnly,
+			})
+		}
+
+		return entries, "", nil
+	}
+
+	// `name=value` pairs separated by ';' or newlines
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ';' || r == '\n' || r == '\r'
+	})
+
+	var (
+		cookies  []cookiePair
+		domain   string
+		path     = "/"
+		secure   bool
+		httpOnly bool
+	)
+
+	for _, part := range parts {
+		part = strings.TrimSpace(strings.TrimSpace(part))
+		if part == "" {
+			continue
+		}
+
+		part = strings.TrimSpace(strings.TrimPrefix(part, "Cookie:"))
+		if part == "" {
+			continue
+		}
+
+		name, value, found := strings.Cut(part, "=")
+		if !found {
+			// bare Set-Cookie flags ("Secure", "HttpOnly", "Partitioned")
+			switch strings.ToLower(strings.TrimSpace(part)) {
+			case "secure":
+				secure = true
+			case "httponly":
+				httpOnly = true
+			}
+			continue
+		}
+
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		lower := strings.ToLower(name)
+
+		switch {
+		case lower == "domain":
+			domain = "." + strings.TrimPrefix(value, ".")
+		case lower == "path":
+			if value != "" {
+				path = value
+			}
+		case lower == "secure":
+			secure = true
+		case lower == "httponly":
+			httpOnly = true
+		case lower == "max-age":
+			// keep it as a session cookie
+		case cookieAttributeNames[lower]:
+			// ignore
+		default:
+			if name == "" || value == "" {
+				continue
+			}
+			cookies = append(cookies, cookiePair{name, value})
+		}
+	}
+
+	if len(cookies) == 0 {
+		return nil, "", fmt.Errorf("no cookie found in the pasted text (expected `name=value; name2=value2` or a Netscape cookies.txt file)")
+	}
+
+	if domain == "" {
+		domain = inferCookieDomain(raw, cookies)
+	}
+	if domain == "" {
+		return nil, "", fmt.Errorf("could not determine the cookie domain: add `domain=.example.com` to the text, or paste the full Netscape cookies.txt file")
+	}
+
+	entries := make([]cookieEntry, 0, len(cookies))
+	for _, c := range cookies {
+		entries = append(entries, cookieEntry{
+			Domain:            domain,
+			IncludeSubdomains: true,
+			Path:              path,
+			Secure:            secure,
+			Expires:           "0",
+			Name:              c.name,
+			Value:             c.value,
+			HttpOnly:          httpOnly,
+		})
+	}
+
+	// keep the leading dot: it marks "include subdomains" and is what the
+	// Netscape format stores in the domain column
+	return entries, domain, nil
+}
+
+// formatCookieEntries renders entries as a Netscape cookies.txt body.
+func formatCookieEntries(entries []cookieEntry) string {
+	var sb strings.Builder
+
+	sb.WriteString(netscapeHeader)
+
+	for _, e := range entries {
+		domainField := e.Domain
+		if e.HttpOnly {
+			domainField = "#HttpOnly_" + domainField
+		}
+
+		inc := "FALSE"
+		if e.IncludeSubdomains {
+			inc = "TRUE"
+		}
+		sec := "FALSE"
+		if e.Secure {
+			sec = "TRUE"
+		}
+
+		path := e.Path
+		if path == "" {
+			path = "/"
+		}
+		expires := e.Expires
+		if expires == "" {
+			expires = "0"
+		}
+
+		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			domainField, inc, path, sec, expires, e.Name, e.Value)
+	}
+
+	return sb.String()
+}
+
+// MergeCookies incrementally updates a cookies file: incoming entries add new
+// cookies or refresh existing ones (keyed by domain + name), while entries that
+// were already stored and are not mentioned in the new payload are kept.
+//
+// This lets the user paste just the cookies a site rotated (e.g. only
+// `sessionid` after a re-login) instead of losing everything else.
+func MergeCookies(existingRaw, incomingRaw string) (result CookiesResult, entries []cookieEntry, err error) {
+	existing, _, err := parseCookieEntries(existingRaw)
+	if err != nil {
+		// a corrupted stored file must not block an update
+		existing = nil
+	}
+
+	incoming, domain, err := parseCookieEntries(incomingRaw)
+	if err != nil {
+		return CookiesResult{}, nil, err
+	}
+
+	key := func(e cookieEntry) string {
+		return strings.ToLower(e.Domain) + "\x00" + e.Name
+	}
+
+	index := make(map[string]int, len(existing))
+	merged := make([]cookieEntry, 0, len(existing)+len(incoming))
+	for _, e := range existing {
+		index[key(e)] = len(merged)
+		merged = append(merged, e)
+	}
+
+	added, updated := 0, 0
+
+	for _, e := range incoming {
+		if i, ok := index[key(e)]; ok {
+			if merged[i].Value != e.Value {
+				updated++
+			}
+			merged[i] = e
+			continue
+		}
+
+		index[key(e)] = len(merged)
+		merged = append(merged, e)
+		added++
+	}
+
+	result = CookiesResult{
+		Netscape: formatCookieEntries(merged),
+		Domain:   domain,
+		Count:    len(incoming),
+		Added:    added,
+		Updated:  updated,
+		Total:    len(merged),
+	}
+
+	return result, merged, nil
 }
 
 // netscapeHeader is mandatory: python's http.cookiejar (used by yt-dlp) refuses
@@ -111,136 +362,24 @@ func ParseCookieInput(raw string) (CookiesResult, error) {
 		return CookiesResult{}, nil
 	}
 
-	if looksLikeNetscape(raw) {
-		count := 0
-		for _, line := range strings.Split(raw, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			if len(strings.Split(line, "\t")) >= 7 {
-				count++
-			}
-		}
-
-		if !strings.HasSuffix(raw, "\n") {
-			raw += "\n"
-		}
-
-		// make sure the magic header is present, otherwise the cookiejar
-		// rejects the whole file
-		if !strings.HasPrefix(raw, "# Netscape HTTP Cookie File") {
-			raw = netscapeHeader + raw
-		}
-
-		return CookiesResult{Netscape: raw, Count: count}, nil
+	entries, domain, err := parseCookieEntries(raw)
+	if err != nil {
+		return CookiesResult{}, err
 	}
 
-	// `name=value` pairs separated by ';' or newlines
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ';' || r == '\n' || r == '\r'
-	})
-
-	var (
-		cookies  []cookiePair
-		domain   string
-		path     = "/"
-		secure   bool
-		httpOnly bool
-		expiry   = "0"
-	)
-
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-
-		// tolerate a "Cookie:" prefix copied from DevTools
-		part = strings.TrimPrefix(part, "Cookie:")
-		part = strings.TrimSpace(part)
-
-		name, value, found := strings.Cut(part, "=")
-		if !found {
-			// bare Set-Cookie flags ("Secure", "HttpOnly", "Partitioned")
-			switch strings.ToLower(strings.TrimSpace(part)) {
-			case "secure":
-				secure = true
-			case "httponly":
-				httpOnly = true
-			}
-			continue
-		}
-
-		name = strings.TrimSpace(name)
-		value = strings.TrimSpace(value)
-		lower := strings.ToLower(name)
-
-		switch {
-		case lower == "domain":
-			domain = strings.TrimPrefix(value, ".")
-			domain = "." + domain
-		case lower == "path":
-			if value != "" {
-				path = value
-			}
-		case lower == "secure":
-			secure = true
-		case lower == "httponly":
-			// not represented in the Netscape format; kept as a plain cookie
-			httpOnly = true
-		case lower == "max-age":
-			// keep it as a session cookie: an explicit expiry copied from
-			// DevTools is often already in the past
-		case cookieAttributeNames[lower]:
-			// ignore the remaining attributes
-		default:
-			if name == "" || value == "" {
-				continue
-			}
-			cookies = append(cookies, cookiePair{name, value})
-		}
-	}
-
-	if len(cookies) == 0 {
-		return CookiesResult{}, fmt.Errorf("no cookie found in the pasted text (expected `name=value; name2=value2` or a Netscape cookies.txt file)")
-	}
-
-	if domain == "" {
-		domain = inferCookieDomain(raw, cookies)
-	}
-
-	if domain == "" {
-		return CookiesResult{}, fmt.Errorf("could not determine the cookie domain: add `domain=.example.com` to the text, or paste the full Netscape cookies.txt file")
-	}
-
-	var sb strings.Builder
-
-	sb.WriteString(netscapeHeader)
-
-	secureField := "FALSE"
-	if secure {
-		secureField = "TRUE"
-	}
-
-	// python's cookiejar understands the #HttpOnly_ prefix on the domain column
-	domainField := domain
-	if httpOnly {
-		domainField = "#HttpOnly_" + domain
-	}
-
-	for _, c := range cookies {
-		fmt.Fprintf(&sb, "%s\tTRUE\t%s\t%s\t%s\t%s\t%s\n", domainField, path, secureField, expiry, c.name, c.value)
+	if len(entries) == 0 {
+		return CookiesResult{}, nil
 	}
 
 	return CookiesResult{
-		Netscape: sb.String(),
+		Netscape: formatCookieEntries(entries),
 		Domain:   domain,
-		Count:    len(cookies),
+		Count:    len(entries),
+		Total:    len(entries),
 	}, nil
 }
 
-// cookiePair is a single name=value entry.
+// cookiePair is a single name=value entry parsed from a Cookie header.
 type cookiePair struct {
 	name  string
 	value string

@@ -27,6 +27,8 @@ const strings = {
     cookiesTitle: '站点 Cookies',
     cookiesHint: '两种格式都支持：直接粘贴 Chrome 开发者工具里复制的 Cookie 字符串（k=v; k2=v2），会自动转成 Netscape 格式；也接受 Netscape cookies.txt 文件内容。保存在服务器 /config/cookies.txt（权限 0600），下载时自动注入。',
     cookiesParsed: (n: number, domain: string) => `已解析 ${n} 个 cookie（${domain}）并保存为 Netscape 格式`,
+    cookiesMerged: (added: number, updated: number, total: number, domain: string) => `增量合并完成：新增 ${added}、更新 ${updated}，共 ${total} 个 cookie（${domain}）`,
+    cookiesHintIncremental: '支持增量：只粘贴轮换的那几个 cookie 也会与已保存的合并（同名更新，其余保留）。',
     cookiesSaved: 'Cookies 已保存（新下载任务自动生效）',
     cookiesSaveFailed: (e: string) => `保存失败：${e}`,
     saveCookies: '保存 Cookies',
@@ -66,6 +68,8 @@ const strings = {
     cookiesTitle: 'Site cookies',
     cookiesHint: 'Both formats are accepted: paste the Cookie string copied from Chrome DevTools (k=v; k2=v2) and it is converted to Netscape format, or paste a Netscape cookies.txt file. Stored server side as /config/cookies.txt (0600) and injected into downloads automatically.',
     cookiesParsed: (n: number, domain: string) => `Parsed ${n} cookies (${domain}) and stored them in Netscape format`,
+    cookiesMerged: (added: number, updated: number, total: number, domain: string) => `Incremental merge: ${added} added, ${updated} updated, ${total} total (${domain})`,
+    cookiesHintIncremental: 'Incremental: pasting only the rotated cookies merges them into the stored file (same name updated, the rest kept).',
     cookiesSaved: 'Cookies saved (applied to new downloads)',
     cookiesSaveFailed: (e: string) => `Save failed: ${e}`,
     saveCookies: 'Save cookies',
@@ -143,10 +147,10 @@ function CookiesPanel({ s }: { s: S }) {
       })
       if (!res.ok) throw new Error(await res.text())
 
-      const parsed = await res.json().catch(() => ({ count: 0, domain: '' }))
+      const parsed = await res.json().catch(() => ({ count: 0, added: 0, updated: 0, total: 0, domain: '' }))
       pushMessage(
         parsed.count > 0
-          ? s.cookiesParsed(parsed.count, parsed.domain || '—')
+          ? s.cookiesMerged(parsed.added ?? 0, parsed.updated ?? 0, parsed.total ?? parsed.count, parsed.domain || '—')
           : s.cookiesSaved,
         'success',
       )
@@ -169,7 +173,7 @@ function CookiesPanel({ s }: { s: S }) {
     <Panel>
       <SectionTitle
         title={s.cookiesTitle}
-        hint={s.cookiesHint}
+        hint={`${s.cookiesHint} ${s.cookiesHintIncremental}`}
         right={<Cookie size={15} className="text-ink-400" />}
       />
       <div className="space-y-3 px-5 pb-5">

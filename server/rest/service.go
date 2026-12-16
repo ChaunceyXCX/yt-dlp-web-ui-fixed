@@ -105,35 +105,58 @@ func (s *Service) GetCookies(ctx context.Context) ([]byte, error) {
 // name2=value2` string copied from Chrome DevTools (which is what most people
 // have at hand). The latter is converted to Netscape format, because that is
 // the only format yt-dlp understands.
+//
+// The update is incremental: the incoming cookies are merged into the file
+// already stored (new names are added, existing ones refreshed, anything not
+// mentioned is kept), so pasting only the rotated `sessionid` does not wipe
+// the rest. An empty payload clears the file.
 func (s *Service) SetCookies(ctx context.Context, cookies string) (downloaders.CookiesResult, error) {
-	parsed, err := downloaders.ParseCookieInput(cookies)
-	if err != nil {
-		return parsed, err
-	}
-
 	path := downloaders.CookiesFilePath()
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return parsed, err
+		return downloaders.CookiesResult{}, err
 	}
 
-	// the file holds session credentials, keep it readable by the service user only
+	if strings.TrimSpace(cookies) == "" {
+		// explicit clear (DELETE /api/v1/cookies)
+		if err := writeCookiesFile(path, ""); err != nil {
+			return downloaders.CookiesResult{}, err
+		}
+		return downloaders.CookiesResult{}, nil
+	}
+
+	existing, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return downloaders.CookiesResult{}, err
+	}
+
+	result, _, err := downloaders.MergeCookies(string(existing), cookies)
+	if err != nil {
+		return downloaders.CookiesResult{}, err
+	}
+
+	if err := writeCookiesFile(path, result.Netscape); err != nil {
+		return downloaders.CookiesResult{}, err
+	}
+
+	return result, nil
+}
+
+// writeCookiesFile writes the cookies content with owner-only permissions: the
+// file holds session credentials.
+func writeCookiesFile(path, content string) error {
 	fd, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return parsed, err
+		return err
 	}
 
 	defer fd.Close()
 
-	if _, err := fd.WriteString(parsed.Netscape); err != nil {
-		return parsed, err
+	if _, err := fd.WriteString(content); err != nil {
+		return err
 	}
 
-	if err := os.Chmod(path, 0o600); err != nil {
-		return parsed, err
-	}
-
-	return parsed, nil
+	return os.Chmod(path, 0o600)
 }
 
 func (s *Service) SaveTemplate(ctx context.Context, template *internal.CustomTemplate) error {

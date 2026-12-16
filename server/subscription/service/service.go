@@ -105,7 +105,8 @@ func (s *Service) List(ctx context.Context, start int64, limit int) (
 // Submit implements domain.Service.
 func (s *Service) Submit(ctx context.Context, sub *domain.Subscription) (*domain.Subscription, error) {
 	if sub.CronExpr == "" {
-		sub.CronExpr = "*/5 * * * *"
+		// a subscription is a daily pull by default
+		sub.CronExpr = "0 3 * * *"
 	}
 
 	_, err := cron.ParseStandard(sub.CronExpr)
@@ -121,7 +122,10 @@ func (s *Service) Submit(ctx context.Context, sub *domain.Subscription) (*domain
 
 	retval := fromDB(subDB)
 
-	if err := s.runner.Submit(sub); err != nil {
+	// the runner must receive the row that carries the generated id: the
+	// per-subscription download archive is derived from it (an empty id used
+	// to produce a shared ".archive" file)
+	if err := s.runner.Submit(&retval); err != nil {
 		return nil, err
 	}
 

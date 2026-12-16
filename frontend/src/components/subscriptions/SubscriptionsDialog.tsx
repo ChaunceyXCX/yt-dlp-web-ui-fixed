@@ -43,7 +43,9 @@ const Transition = forwardRef(function Transition(
 
 const SubscriptionsDialog: React.FC<Props> = ({ open, onClose }) => {
   const [subscriptionURL, setSubscriptionURL] = useState('')
-  const [subscriptionCron, setSubscriptionCron] = useState('')
+  // default to a daily run: the point of a subscription is an incremental
+  // daily pull of new posts
+  const [subscriptionCron, setSubscriptionCron] = useState('0 3 * * *')
 
   const customArgs = useAtomValue(customArgsState)
 
@@ -133,7 +135,8 @@ const SubscriptionsDialog: React.FC<Props> = ({ open, onClose }) => {
                       fullWidth
                       label={i18n.t('cronExpressionLabel')}
                       variant="outlined"
-                      placeholder="*/5 * * * *"
+                      placeholder="0 3 * * *"
+                      helperText={i18n.t('cronExpressionHint')}
                       onChange={(e) => setSubscriptionCron(e.target.value)}
                     />
                   </Grid>

@@ -345,7 +345,62 @@ docker exec -it <容器> gallery-dl --cookies /config/cookies.txt --sleep-reques
 
 `..` 上一级条目改为前端直接取 `dirname`。新增 `handlers_test.go`（根内/相对/绝对/兄弟目录/穿越拒绝）。
 
-### 15. Frontend hygiene
+### 15. 任务即时回显 + 提速（v4.3.0）
+
+**真正的卡顿根因是 WebSocket 响应延迟一个请求**：`server/rpc/handlers.go` 里 `c.NextWriter()`
+写完响应后**从不调用 `writer.Close()`**，gorilla/websocket 会把帧缓冲到下一条消息才冲刷出去 ——
+于是每次 RPC 响应都要等下一次轮询 tick，空闲时正好 5 秒。表现就是"新建任务要好几秒才出现、
+删除要好几秒才消失"。修复：`writer.Close()` 之后响应立刻发出，实测：
+
+| 操作 | 修复前 | 修复后 |
+|---|---|---|
+| 提交任务 → 列表出现 | 1.6–2.0 s | **32–96 ms** |
+| 删除任务 → 从列表消失 | 4.5 s | **54–136 ms** |
+
+同时 `server/rpc/wrapper.go` 的 `Call()` 改为等待缓冲区出现**完整 JSON 响应**再返回
+（原先等 codec Close，net/rpc 的 goroutine 可能在响应写完前就 Close → 响应随机丢失），
+新增 200 次迭代的回归测试。
+
+另外：前端模板下拉**始终显示**（空模板时给出创建指引），套用后 toast 提示；
+提交/重试/停止/删除/批量操作后都会立刻触发一次 `Service.Running`，不等轮询。
+
+### 16. 订阅任务：每天增量拉取主页（v4.3.0）
+
+订阅（`/subscriptions`）现在支持主页类链接：
+
+- **路由**：`instagram.com/<用户>/` 等 yt-dlp 无法枚举的 URL 由 **gallery-dl** 执行，
+  其余仍走 yt-dlp 的"取最新一条"逻辑；
+- **增量**：每个订阅在 `local_database_path/subscriptions/<订阅 id>.archive` 维护自己的
+  gallery-dl 下载归档（`--download-archive`）—— gallery-dl 记录已下载的帖子 id，下次运行自动跳过，
+  于是每天只拉取新增媒体；
+- **默认每天**：新建订阅默认 cron `0 3 * * *`（每天凌晨 3 点），界面里带说明文字；
+- 修复：订阅提交时把**未带 id 的入参**传给调度器，导致所有订阅共用 `.archive`（归档路径丢了 id）；
+- 修复：订阅参数只取了第一个空格分隔项（`FindAllString(..., 1)`）。
+
+### 17. Cookies 增量解析合并（v4.3.0）
+
+`POST /api/v1/cookies` 现在与已存储的 cookies **合并**：同名更新、新名追加、未提到的保留
+（按 域名+名字 匹配）。于是重登后只需粘贴轮换的 `sessionid`，不会丢掉其它 cookie。
+响应带 `{count, added, updated, total, domain}`，设置页提示"增量合并完成：新增 X、更新 Y，共 Z 个"。
+空内容仍表示清空。仍然兼容 Netscape 文件、DevTools 字符串与 Set-Cookie 属性。
+
+### 18. gallery-dl 与 yt-dlp 下载路径一致（v4.3.0）
+
+之前 gallery-dl 会自己加一层提取器目录（`instagram/<user>/`），与 yt-dlp 的 `-o root/<模板>` 不一致。
+现在 gallery-dl 通过临时配置文件固定布局：
+
+```json
+{ "base-directory": "<下载根目录>",
+  "extractor": { "directory": ["<模板目录部分>"], "filename": "<模板文件名部分>" } }
+```
+
+- 模板仍按 yt-dlp 语义翻译：`%(uploader|PostUrl)s/%(id)s-%(fulltitle,title)s.%(ext)s`
+  → 目录 `["{username}"]`、文件名 `{post_shortcode}-{title|description}.{extension}`；
+  备选字段（`,`/`|` 分隔）转成 gallery-dl 的 `{a|b}` 备选；
+- 模板缺 `.%(ext)s` 时与 yt-dlp 一样自动补扩展名（`buildFilename`）；
+- 实测同一模板下两个下载器都落在 `<root>/<目录>/<文件名>.<ext>`。
+
+### 19. Frontend hygiene
 
 - `tsc --noEmit` now passes: the missing `src/services/subscriptions.ts`
   module was added and stylesheet/font side-effect imports are declared in

@@ -2,11 +2,13 @@ package downloaders
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,6 +34,11 @@ const (
 // stop/snapshot/restore machinery.
 type GalleryDlDownloader struct {
 	Params []string
+
+	// ArchivePath, when set, is passed as --download-archive: gallery-dl then
+	// records the ids it downloaded and skips them on the next run. This is
+	// what makes a subscription incremental.
+	ArchivePath string
 
 	progress internal.DownloadProgress
 	output   internal.DownloadOutput
@@ -61,6 +68,68 @@ func NewGalleryDlDownload(url string, params []string) Downloader {
 	g.Metadata.CreatedAt = time.Now()
 
 	return g
+}
+
+// templateFor returns the output template to apply: the one from the UI, or the
+// yt-dlp default so that both downloaders lay files out the same way.
+//
+// The template is normalised with buildFilename first: yt-dlp appends
+// ".%(ext)s" when the template has no extension placeholder, and gallery-dl
+// must do the same or the two produce differently named files.
+func templateFor(filename string) string {
+	filename = strings.TrimSpace(filename)
+
+	if filename == "" {
+		filename = "%(title)s.%(ext)s"
+	} else {
+		out := internal.DownloadOutput{Filename: filename}
+		buildFilename(&out)
+		filename = out.Filename
+	}
+
+	return translateOutputTemplate(filename)
+}
+
+// writeGalleryDlConfig writes the temporary config that pins gallery-dl's
+// output layout to the yt-dlp one.
+func writeGalleryDlConfig(baseDir, template string) (path string, cleanup func(), err error) {
+	dirPart, filePart := splitTemplate(template)
+
+	directory := []string{}
+	if dirPart != "" {
+		directory = strings.Split(dirPart, "/")
+	}
+
+	conf := map[string]any{
+		"base-directory": baseDir,
+		"extractor": map[string]any{
+			"directory": directory,
+			"filename":  filePart,
+		},
+	}
+
+	data, err := json.Marshal(conf)
+	if err != nil {
+		return "", func() {}, fmt.Errorf("cannot build the gallery-dl config: %w", err)
+	}
+
+	f, err := os.CreateTemp("", "ytdlp-webui-gdl-*.json")
+	if err != nil {
+		return "", func() {}, fmt.Errorf("cannot create the gallery-dl config: %w", err)
+	}
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", func() {}, fmt.Errorf("cannot write the gallery-dl config: %w", err)
+	}
+
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", func() {}, err
+	}
+
+	return f.Name(), func() { os.Remove(f.Name()) }, nil
 }
 
 func (g *GalleryDlDownloader) setStatus(status int) {
@@ -146,13 +215,23 @@ func (g *GalleryDlDownloader) Start() error {
 		}
 	}()
 
-	sanitized, err := galleryDlArgsSanitizer(g.Params)
+	// the UI stores yt-dlp style arguments: translate the ones with a
+	// gallery-dl counterpart, drop the rest (rejecting the whole task because
+	// of --no-mtime would make every default template unusable)
+	sanitized, dropped, err := galleryDlPrepareArgs(g.Params)
 	if err != nil {
 		g.setStatus(internal.StatusErrored)
 		g.setLastError(err.Error())
 		return err
 	}
 	g.Params = sanitized
+
+	if len(dropped) > 0 {
+		slog.Info("gallery-dl dropped arguments without an equivalent",
+			slog.String("id", g.GetId()),
+			slog.Any("args", dropped),
+		)
+	}
 
 	root := config.Instance().Paths.DownloadPath
 	if root == "" {
@@ -182,7 +261,25 @@ func (g *GalleryDlDownloader) Start() error {
 		bin = "gallery-dl"
 	}
 
-	args := []string{g.URL, "--dest", dest}
+	// the output layout must match yt-dlp exactly: `-o <dest>/<template>`.
+	// gallery-dl would prepend its extractor directory ("instagram/<user>/"),
+	// so the layout is pinned through a temporary config file:
+	//   base-directory = <dest>          (same as yt-dlp's -o root part)
+	//   extractor.directory  = [dirPart] (the template's directory part)
+	//   extractor.filename   = filePart  (the template's file part)
+	confPath, cleanupConf, err := writeGalleryDlConfig(dest, templateFor(g.output.Filename))
+	if err != nil {
+		g.setStatus(internal.StatusErrored)
+		g.setLastError(err.Error())
+		return err
+	}
+	defer cleanupConf()
+
+	args := []string{g.URL, "-c", confPath}
+
+	if g.ArchivePath != "" {
+		args = append(args, "--download-archive", g.ArchivePath)
+	}
 
 	// same cookies file as yt-dlp: the UI stores one file for both
 	if path, ok := storedCookiesFile(); ok && !hasCookiesParam(sanitized) {
@@ -438,6 +535,186 @@ var (
 		"--download":      true,
 	}
 )
+
+// ytDlpFieldRe matches yt-dlp output-template fields, e.g. %(uploader|PostUrl)s
+var ytDlpFieldRe = regexp.MustCompile(`%\(([^)]+)\)s`)
+
+// ytDlpToGalleryDlFields maps yt-dlp output-template field names to the
+// gallery-dl fields that carry the same data. Several gallery-dl candidates
+// are listed because an extractor may not provide the first one.
+var ytDlpToGalleryDlFields = map[string][]string{
+	"uploader":    {"username"},
+	"uploader_id": {"username"},
+	"channel":     {"username"},
+	"PostUrl":     {"username"},
+	"id":          {"post_shortcode"},
+	"uid":         {"post_id"},
+	"fulltitle":   {"title", "description"},
+	"title":       {"title", "description"},
+	"ext":         {"extension"},
+	"epoch":       {"date"},
+	"upload_date": {"date"},
+}
+
+// translateOutputTemplate converts a yt-dlp output template
+// ("%(uploader|PostUrl)s/%(id)s-%(fulltitle,title)s.%(ext)s") into a gallery-dl
+// format string ("{username}/{post_shortcode}-{title|description}.{extension}").
+//
+// Alternative fields (yt-dlp separates them with ',' or '|') become gallery-dl
+// alternatives: {a|b} picks the first non empty field.
+func translateOutputTemplate(tpl string) string {
+	return ytDlpFieldRe.ReplaceAllStringFunc(tpl, func(m string) string {
+		inner := ytDlpFieldRe.FindStringSubmatch(m)[1]
+
+		seen := map[string]bool{}
+		var candidates []string
+
+		// yt-dlp separates alternatives with a comma; some users copy the
+		// pipe style too, accept both
+		for _, alt := range strings.FieldsFunc(inner, func(r rune) bool {
+			return r == ',' || r == '|'
+		}) {
+			alt = strings.TrimSpace(strings.Split(alt, ".")[0])
+
+			for _, mapped := range ytDlpToGalleryDlFields[alt] {
+				if !seen[mapped] {
+					seen[mapped] = true
+					candidates = append(candidates, mapped)
+				}
+			}
+		}
+
+		if len(candidates) == 0 {
+			// no gallery-dl counterpart for any alternative
+			return ""
+		}
+
+		return "{" + strings.Join(candidates, "|") + "}"
+	})
+}
+
+// splitTemplate separates the directory part of a translated template from the
+// file name part: "a/b/c.{extension}" -> ("a/b", "c.{extension}").
+func splitTemplate(tpl string) (dir, file string) {
+	tpl = strings.TrimPrefix(strings.ReplaceAll(tpl, "\\", "/"), "/")
+	if idx := strings.LastIndex(tpl, "/"); idx >= 0 {
+		return tpl[:idx], tpl[idx+1:]
+	}
+
+	return "", tpl
+}
+
+// ytDlpValueFlags lists yt-dlp options that consume a separate value argument;
+// needed so dropping an unknown option also drops its value.
+var ytDlpValueFlags = map[string]bool{
+	"-f": true, "--format": true, "-S": true, "--format-sort": true,
+	"-N": true, "--concurrent-fragments": true, "-r": true, "--limit-rate": true,
+	"-R": true, "--retries": true, "--fragment-retries": true, "--retry-sleep": true,
+	"--http-chunk-size": true, "--buffer-size": true, "--download-sections": true,
+	"--sub-langs": true, "--sub-format": true, "--convert-subs": true,
+	"--convert-thumbnails": true, "--recode-video": true, "--remux-video": true,
+	"--merge-output-format": true, "--audio-format": true, "--audio-quality": true,
+	"--fixup": true, "--split-chapters": true, "--remove-chapters": true,
+	"--age-limit": true, "--max-downloads": true, "--min-filesize": true,
+	"--max-filesize": true, "--date": true, "--datebefore": true, "--dateafter": true,
+	"--match-filters": true, "--break-match-filters": true, "--playlist-items": true,
+	"--sleep-interval": true, "--min-sleep-interval": true, "--max-sleep-interval": true,
+	"--sleep-requests": true, "--throttled-rate": true, "--xff": true,
+	"--geo-bypass-country": true, "--geo-bypass-ip-block": true,
+}
+
+// translateYtDlpArgs converts the yt-dlp style arguments saved in the UI into
+// gallery-dl arguments.
+//
+// Mapping table:
+//
+//	--write-info-json -> --write-metadata
+//	--no-mtime, --write-thumbnail, --convert-thumbnails <x>, --embed-*,
+//	--recode-video, ...  -> dropped (no gallery-dl equivalent / default already)
+//	-f <format>, --format <format>, ... -> dropped (gallery-dl picks media itself)
+//	--range, --filter, --sleep-request, --proxy, --cookies, --user-agent, ... -> kept
+//	unknown options -> dropped (flag and its value)
+//
+// Passing through everything unknown would make the gallery-dl whitelist reject
+// the whole task, so anything without a gallery-dl counterpart is ignored and
+// reported by the caller instead.
+func translateYtDlpArgs(params []string) (out []string, dropped []string) {
+	out = make([]string, 0, len(params))
+	dropped = make([]string, 0)
+
+	for i := 0; i < len(params); i++ {
+		p := params[i]
+
+		if p == "" || quoteOnlyRe.MatchString(p) {
+			continue
+		}
+
+		flag := p
+		if idx := strings.IndexByte(p, '='); idx > 0 {
+			flag = p[:idx]
+		}
+
+		switch flag {
+		case "--write-info-json", "--write-playlist-metafiles":
+			out = append(out, "--write-metadata")
+			continue
+		case "--no-mtime", "--mtime", "--write-thumbnail", "--write-all-thumbnails",
+			"--embed-thumbnail", "--embed-subs", "--embed-metadata", "--embed-chapters",
+			"--embed-info-json", "--write-description", "--no-part", "--no-colors",
+			"--newline", "--no-playlist", "--yes-playlist", "--no-warnings":
+			dropped = append(dropped, p)
+			continue
+		case "--convert-thumbnails", "--recode-video", "--remux-video",
+			"--merge-output-format", "--audio-format", "--audio-quality", "--fixup",
+			"--split-chapters", "--remove-chapters", "--download-sections":
+			// option + its value
+			if i+1 < len(params) && !strings.HasPrefix(params[i+1], "-") {
+				dropped = append(dropped, p, params[i+1])
+				i++
+			} else {
+				dropped = append(dropped, p)
+			}
+			continue
+		}
+
+		// gallery-dl knows this option: keep it (with its value when the
+		// whitelist says it takes one)
+		if galleryDlValueFlags[flag] {
+			out = append(out, p)
+			if !strings.Contains(p, "=") && i+1 < len(params) && !strings.HasPrefix(params[i+1], "-") {
+				out = append(out, params[i+1])
+				i++
+			}
+			continue
+		}
+		if galleryDlBoolFlags[flag] {
+			out = append(out, p)
+			continue
+		}
+
+		// unknown yt-dlp option: drop it together with a (probable) value
+		dropped = append(dropped, p)
+		if i+1 < len(params) && !strings.HasPrefix(params[i+1], "-") {
+			// ambiguous: only consume the next token for known value flags
+			if ytDlpValueFlags[flag] {
+				dropped = append(dropped, params[i+1])
+				i++
+			}
+		}
+	}
+
+	return out, dropped
+}
+
+// galleryDlPrepareArgs is the single entry point used by the downloader: it
+// translates yt-dlp style arguments, then runs the gallery-dl whitelist as a
+// final safety net.
+func galleryDlPrepareArgs(params []string) (out []string, dropped []string, err error) {
+	translated, dropped := translateYtDlpArgs(params)
+
+	out, err = galleryDlArgsSanitizer(translated)
+	return out, dropped, err
+}
 
 // galleryDlArgsSanitizer validates user supplied gallery-dl options.
 func galleryDlArgsSanitizer(params []string) ([]string, error) {

@@ -78,6 +78,7 @@ keys:
     Subscribes to a defined channel. Only the last video will be downloaded.
     The monitor job will be scheduled/triggered by a defined cron expression (defaults to every 5 minutes if left blank).
   cronExpressionLabel: 'Cron expression'
+  cronExpressionHint: "Daily at 03:00 by default. Profiles (e.g. instagram.com/<user>/) use gallery-dl with an archive: only new posts are downloaded."
   editButtonLabel: 'Edit'
   newSubscriptionButton: New subscription
   clearCompletedButton: 'Clear completed'

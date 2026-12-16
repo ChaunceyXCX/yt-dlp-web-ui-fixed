@@ -1,6 +1,7 @@
 package downloaders
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,11 @@ func withGalleryDlEnv(t *testing.T, stub string) (downloadRoot string) {
 		GalleryDlPath:     stub,
 	}
 	cfg.GalleryDl = config.GalleryDlConfig{SleepRequest: "1-2"}
+
+	// the stub writes its "downloads" here and prints their paths on stdout,
+	// which is what the real gallery-dl does
+	stubOut := t.TempDir()
+	t.Setenv("STUB_OUT", stubOut)
 
 	return downloadRoot
 }
@@ -76,18 +82,17 @@ func TestGalleryDlArgsSanitizer(t *testing.T) {
 
 func TestGalleryDlDownloaderRunsStub(t *testing.T) {
 	stub := writeStub(t, `
-dest=""
+printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
 prev=""
 for a in "$@"; do
-  if [ "$prev" = "--dest" ]; then dest="$a"; fi
+  if [ "$prev" = "-c" ]; then cp "$a" "$(dirname "$0")/config.json"; fi
   prev="$a"
 done
-printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
-mkdir -p "$dest"
-echo one > "$dest/one.jpg"
-echo two > "$dest/two.jpg"
-echo "$dest/one.jpg"
-echo "$dest/two.jpg"
+mkdir -p "$STUB_OUT"
+echo one > "$STUB_OUT/one.jpg"
+echo two > "$STUB_OUT/two.jpg"
+echo "$STUB_OUT/one.jpg"
+echo "$STUB_OUT/two.jpg"
 exit 0
 `)
 
@@ -118,19 +123,29 @@ exit 0
 		t.Fatalf("url = %q", snap.URL)
 	}
 
-	// the destination and the rate limit default must reach the binary
+	// the layout is pinned through a config file (no --dest), and the rate
+	// limit default must reach the binary
 	args, err := os.ReadFile(filepath.Join(filepath.Dir(stub), "args.txt"))
 	if err != nil {
 		t.Fatalf("cannot read the captured args: %v", err)
-	}
-	if !strings.Contains(string(args), "--dest\n"+root) {
-		t.Fatalf("--dest not passed correctly:\n%s", args)
 	}
 	if !strings.Contains(string(args), "--sleep-request\n1-2") {
 		t.Fatalf("--sleep-request default not applied:\n%s", args)
 	}
 	if !strings.Contains(string(args), "https://www.instagram.com/hannazuki22/") {
 		t.Fatalf("url not passed:\n%s", args)
+	}
+
+	conf := readGalleryDlConfig(t, filepath.Join(filepath.Dir(stub), "config.json"))
+
+	if conf.BaseDirectory != root {
+		t.Fatalf("base-directory = %q, want %q", conf.BaseDirectory, root)
+	}
+	if got := strings.Join(conf.Directory, "/"); got != "" {
+		t.Fatalf("directory = %q, want none (default template has no subdir)", got)
+	}
+	if conf.Filename != "{title|description}.{extension}" {
+		t.Fatalf("filename = %q", conf.Filename)
 	}
 }
 
@@ -169,9 +184,11 @@ func TestGalleryDlRejectsPathEscapeAndBadArgs(t *testing.T) {
 		t.Fatal("expected the path escape to be rejected")
 	}
 
+	// --exec has no gallery-dl counterpart: the translator drops it (flag and
+	// value), so it can never reach the binary
 	bad := NewGalleryDlDownload("https://example.com/x", []string{"--exec", "rm -rf /"}).(*GalleryDlDownloader)
-	if err := bad.Start(); err == nil {
-		t.Fatal("expected --exec to be rejected")
+	if err := bad.Start(); err != nil {
+		t.Fatalf("unknown options must be dropped, not rejected: %v", err)
 	}
 
 	missing := NewGalleryDlDownload("https://example.com/x", nil).(*GalleryDlDownloader)
@@ -212,18 +229,15 @@ func TestNewForRequest(t *testing.T) {
 		t.Fatalf("auto mode on a normal url must return an auto generic downloader, got %T", auto)
 	}
 
-	// yt-dlp arguments must not be forwarded to gallery-dl by an automatic route
+	// yt-dlp arguments survive the automatic route: the downloader translates
+	// them (--write-info-json -> --write-metadata, unknown ones are dropped)
 	profile := NewForRequest(
 		"https://www.instagram.com/hannazuki22/",
 		[]string{"--no-mtime", "--write-thumbnail"},
 		"auto",
 	)
-	gd, ok := profile.(*GalleryDlDownloader)
-	if !ok {
+	if _, ok := profile.(*GalleryDlDownloader); !ok {
 		t.Fatalf("an Instagram profile must go to gallery-dl, got %T", profile)
-	}
-	if len(gd.Params) != 0 {
-		t.Fatalf("auto routing must drop the yt-dlp arguments, got %v", gd.Params)
 	}
 
 	forced := NewForRequest("https://www.instagram.com/hannazuki22/", nil, "yt-dlp")
@@ -284,7 +298,6 @@ func TestGalleryDlFailureAlwaysHasAMessage(t *testing.T) {
 		params []string
 		path   string
 	}{
-		{name: "rejected arguments", params: []string{"--no-mtime"}},
 		{name: "path escape", path: filepath.Join(root, "..", "..", "etc")},
 	}
 
@@ -327,4 +340,189 @@ func TestGenericFailureAlwaysHasAMessage(t *testing.T) {
 	if d.Status().Error == "" {
 		t.Fatal("the snapshot must carry the error")
 	}
+}
+
+func TestTranslateOutputTemplate(t *testing.T) {
+	// the default template from the UI must map to gallery-dl fields
+	got := translateOutputTemplate("%(uploader|PostUrl)s/%(id)s-%(fulltitle,title)s.%(ext)s")
+	// "fulltitle,title" becomes a gallery-dl alternative: an Instagram post has
+	// no title, only a description (the caption)
+	want := "{username}/{post_shortcode}-{title|description}.{extension}"
+
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	if translateOutputTemplate("%(totally_unknown)s") != "" {
+		t.Fatal("unmapped field groups must be dropped")
+	}
+
+	// yt-dlp format specs (".30s") are not supported and stay verbatim
+	if got := translateOutputTemplate("%(epoch)s-%(title).30s"); got != "{date}-%(title).30s" {
+		t.Fatalf("got %q", got)
+	}
+
+	if got := translateOutputTemplate("%(id)s.%(ext)s"); got != "{post_shortcode}.{extension}" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTranslateYtDlpArgs(t *testing.T) {
+	// the default template arguments
+	out, dropped := translateYtDlpArgs([]string{
+		"--no-mtime", "--write-info-json", "--write-thumbnail",
+		"--convert-thumbnails", "png",
+	})
+
+	if strings.Join(out, "|") != "--write-metadata" {
+		t.Fatalf("out = %v", out)
+	}
+	if len(dropped) != 4 { // --no-mtime --write-thumbnail --convert-thumbnails png
+		t.Fatalf("dropped = %v", dropped)
+	}
+}
+
+func TestTranslateYtDlpArgsKeepsSharedOptions(t *testing.T) {
+	out, _ := translateYtDlpArgs([]string{"--sleep-request", "8", "--proxy", "http://p:1", "--range", "1-10", "--write-metadata"})
+
+	if strings.Join(out, "|") != "--sleep-request|8|--proxy|http://p:1|--range|1-10|--write-metadata" {
+		t.Fatalf("out = %v", out)
+	}
+}
+
+func TestTranslateYtDlpArgsDropsUnknownWithValue(t *testing.T) {
+	out, dropped := translateYtDlpArgs([]string{"-f", "bv+ba", "--totally-unknown", "--no-mtime"})
+
+	if len(out) != 0 {
+		t.Fatalf("out = %v", out)
+	}
+	if strings.Join(dropped, "|") != "-f|bv+ba|--totally-unknown|--no-mtime" {
+		t.Fatalf("dropped = %v", dropped)
+	}
+}
+
+// the whole prepare pipeline must accept the default template arguments that
+// used to fail the gallery-dl whitelist ("param --no-mtime not allowed")
+func TestGalleryDlPrepareArgsAcceptsDefaultTemplate(t *testing.T) {
+	out, dropped, err := galleryDlPrepareArgs([]string{
+		"--no-mtime", "--write-info-json", "--write-thumbnail",
+		"--convert-thumbnails", "png",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Join(out, "|") != "--write-metadata" {
+		t.Fatalf("out = %v", out)
+	}
+	if len(dropped) == 0 {
+		t.Fatal("expected dropped arguments to be reported")
+	}
+}
+
+func TestGalleryDlPrepareArgsDropsDangerous(t *testing.T) {
+	// --exec has no gallery-dl counterpart and is dropped together with its
+	// value: it can never reach the binary
+	out, dropped, err := galleryDlPrepareArgs([]string{"--exec", "rm -rf /"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(out) != 0 {
+		t.Fatalf("out = %v", out)
+	}
+	if strings.Join(dropped, "|") != "--exec|rm -rf /" {
+		t.Fatalf("dropped = %v", dropped)
+	}
+}
+
+func TestGalleryDlDownloaderAppliesFilenameTemplate(t *testing.T) {
+	stub := writeStub(t, `
+printf '%s\n' "$@" > "$(dirname "$0")/args.txt"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-c" ]; then cp "$a" "$(dirname "$0")/config.json"; fi
+  prev="$a"
+done
+exit 0
+`)
+	root := withGalleryDlEnv(t, stub)
+
+	d := NewGalleryDlDownload("https://www.instagram.com/hannazuki22/", []string{"--no-mtime", "--write-info-json"}).(*GalleryDlDownloader)
+	d.SetOutput(internal.DownloadOutput{
+		Path:     root,
+		Filename: "%(uploader|PostUrl)s/%(id)s-%(fulltitle,title)s.%(ext)s",
+	})
+
+	if err := d.Start(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	args, err := os.ReadFile(filepath.Join(filepath.Dir(stub), "args.txt"))
+	if err != nil {
+		t.Fatalf("cannot read captured args: %v", err)
+	}
+	// --no-mtime is dropped, --write-info-json becomes --write-metadata
+	if strings.Contains(string(args), "--no-mtime") || !strings.Contains(string(args), "--write-metadata") {
+		t.Fatalf("argument translation missing, args:\n%s", args)
+	}
+
+	conf := readGalleryDlConfig(t, filepath.Join(filepath.Dir(stub), "config.json"))
+
+	// the template's directory part becomes extractor.directory, the file part
+	// becomes extractor.filename: same layout as yt-dlp's -o
+	if got := strings.Join(conf.Directory, "/"); got != "{username}" {
+		t.Fatalf("directory = %q, want {username}", got)
+	}
+	if conf.Filename != "{post_shortcode}-{title|description}.{extension}" {
+		t.Fatalf("filename = %q", conf.Filename)
+	}
+	if conf.BaseDirectory != root {
+		t.Fatalf("base-directory = %q, want %q", conf.BaseDirectory, root)
+	}
+}
+
+// helpers to read the config generated for gallery-dl
+type galleryDlConfig struct {
+	BaseDirectory string   `json:"base-directory"`
+	Directory     []string `json:"directory"`
+	Filename      string   `json:"filename"`
+	Extractor     struct {
+		Directory []string `json:"directory"`
+		Filename  string   `json:"filename"`
+	} `json:"extractor"`
+}
+
+func configPathFromArgs(t *testing.T, args string) string {
+	t.Helper()
+
+	lines := strings.Split(strings.TrimSpace(args), "\n")
+	for i, l := range lines {
+		if l == "-c" && i+1 < len(lines) {
+			return lines[i+1]
+		}
+	}
+
+	t.Fatalf("no -c config in the arguments:\n%s", args)
+	return ""
+}
+
+func readGalleryDlConfig(t *testing.T, path string) galleryDlConfig {
+	t.Helper()
+
+	var conf galleryDlConfig
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cannot read the generated config %q: %v", path, err)
+	}
+	if err := json.Unmarshal(raw, &conf); err != nil {
+		t.Fatalf("cannot parse the generated config: %v", err)
+	}
+
+	if len(conf.Extractor.Directory) > 0 {
+		conf.Directory = conf.Extractor.Directory
+	}
+	if conf.Extractor.Filename != "" {
+		conf.Filename = conf.Extractor.Filename
+	}
+
+	return conf
 }

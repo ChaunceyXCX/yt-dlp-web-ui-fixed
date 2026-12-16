@@ -169,3 +169,74 @@ func TestParseCookieInputEmptyClears(t *testing.T) {
 		t.Fatalf("expected an empty result, got %+v", res)
 	}
 }
+
+func TestMergeCookiesIsIncremental(t *testing.T) {
+	existing := "# Netscape HTTP Cookie File\n" +
+		".instagram.com\tTRUE\t/\tFALSE\t0\tcsrftoken\tOLDCSRF\n" +
+		".instagram.com\tTRUE\t/\tFALSE\t0\tsessionid\tOLDSESSION\n"
+
+	incoming := "sessionid=NEWSESSION; ds_user_id=1234567890"
+
+	res, entries, err := MergeCookies(existing, incoming)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if res.Added != 1 || res.Updated != 1 || res.Count != 2 || res.Total != 3 {
+		t.Fatalf("counts = added %d updated %d count %d total %d", res.Added, res.Updated, res.Count, res.Total)
+	}
+
+	if len(entries) != 3 {
+		t.Fatalf("entries = %d, want 3", len(entries))
+	}
+
+	// untouched cookies survive, the updated one is refreshed, the new one added
+	if !strings.Contains(res.Netscape, "\tcsrftoken\tOLDCSRF") {
+		t.Fatalf("csrftoken was dropped: %s", res.Netscape)
+	}
+	if !strings.Contains(res.Netscape, "\tsessionid\tNEWSESSION") {
+		t.Fatalf("sessionid was not updated: %s", res.Netscape)
+	}
+	if strings.Contains(res.Netscape, "OLDSESSION") {
+		t.Fatalf("old sessionid value still present: %s", res.Netscape)
+	}
+	if !strings.Contains(res.Netscape, "\tds_user_id\t1234567890") {
+		t.Fatalf("ds_user_id was not added: %s", res.Netscape)
+	}
+}
+
+func TestMergeCookiesKeepsOtherDomains(t *testing.T) {
+	existing := "# Netscape HTTP Cookie File\n" +
+		".youtube.com\tTRUE\t/\tFALSE\t0\tSID\tyt\n"
+
+	res, _, err := MergeCookies(existing, "sessionid=abc; ds_user_id=42")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !strings.Contains(res.Netscape, ".youtube.com") {
+		t.Fatalf("other domains must be preserved: %s", res.Netscape)
+	}
+	if !strings.Contains(res.Netscape, ".instagram.com\tTRUE\t/\tFALSE\t0\tsessionid\tabc") {
+		t.Fatalf("new cookies missing: %s", res.Netscape)
+	}
+}
+
+func TestMergeCookiesRejectsGarbageWithoutTouchingExisting(t *testing.T) {
+	existing := "# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tFALSE\t0\tcsrf\tkeepme\n"
+
+	if _, _, err := MergeCookies(existing, "hello world"); err == nil {
+		t.Fatal("expected an error for text without any cookie")
+	}
+}
+
+func TestMergeCookiesIntoEmptyFile(t *testing.T) {
+	res, _, err := MergeCookies("", "ig_did=X; ds_user_id=42; sessionid=abc")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if res.Added != 3 || res.Total != 3 || res.Updated != 0 {
+		t.Fatalf("counts = %+v", res)
+	}
+}

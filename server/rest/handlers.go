@@ -151,13 +151,19 @@ func (h *Handler) SetCookies() http.HandlerFunc {
 		}
 
 		if err := json.NewEncoder(w).Encode(struct {
-			Status string `json:"status"`
-			Count  int    `json:"count"`
-			Domain string `json:"domain,omitempty"`
+			Status  string `json:"status"`
+			Count   int    `json:"count"`
+			Added   int    `json:"added"`
+			Updated int    `json:"updated"`
+			Total   int    `json:"total"`
+			Domain  string `json:"domain,omitempty"`
 		}{
-			Status: "ok",
-			Count:  res.Count,
-			Domain: res.Domain,
+			Status:  "ok",
+			Count:   res.Count,
+			Added:   res.Added,
+			Updated: res.Updated,
+			Total:   res.Total,
+			Domain:  res.Domain,
 		}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

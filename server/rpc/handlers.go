@@ -41,6 +41,15 @@ func WebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 
 		io.Copy(writer, res)
+
+		// gorilla buffers the frame until Close() or the next NextReader /
+		// NextWriter call: without Close, every response sat in the outgoing
+		// buffer until the NEXT message arrived, making all RPC responses lag
+		// one interaction behind (a freshly created or deleted task only showed
+		// up when the next poll tick flushed the frame)
+		if err := writer.Close(); err != nil {
+			break
+		}
 	}
 }
 

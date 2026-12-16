@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -120,12 +121,68 @@ func (t *CronTaskRunner) doFetch(ctx context.Context, req *monitorTask) <-chan s
 	return completed
 }
 
+// subscriptionArchivePath is the per-subscription gallery-dl download archive.
+//
+// gallery-dl records every post id it downloaded in that file and skips it on
+// the next run: that is what makes a subscription update incremental (only new
+// media is fetched, every day, without re-downloading old posts).
+func subscriptionArchivePath(id string) (string, error) {
+	base := config.Instance().Paths.LocalDatabasePath
+	if base == "" {
+		base = "."
+	}
+
+	dir := filepath.Join(base, "subscriptions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+
+	return filepath.Join(dir, id+".archive"), nil
+}
+
+// scheduleGalleryDl queues a gallery-dl task for the subscription.
+//
+// Used for the URLs yt-dlp cannot enumerate (Instagram profiles, ...): gallery-dl
+// walks the profile itself and, thanks to --download-archive, only pulls the
+// posts that are not in the archive yet.
+func (t *CronTaskRunner) scheduleGalleryDl(req *monitorTask, nextSchedule time.Duration) time.Duration {
+	sub := req.Subscription
+
+	archive, err := subscriptionArchivePath(sub.Id)
+	if err != nil {
+		t.errors <- err
+		return nextSchedule
+	}
+
+	d := downloaders.NewGalleryDlDownload(sub.URL, argsSplitterRe.FindAllString(sub.Params, -1))
+	if g, ok := d.(*downloaders.GalleryDlDownloader); ok {
+		g.ArchivePath = archive
+	}
+
+	t.db.Set(d)     // give it an id
+	t.mq.Publish(d) // send it to the message queue waiting to be processed
+
+	slog.Info("subscription queued for gallery-dl",
+		slog.String("url", sub.URL),
+		slog.String("archive", archive),
+		slog.Any("duration", nextSchedule),
+	)
+
+	return nextSchedule
+}
+
 // Perform the retrieval of the latest video of the channel.
 // Returns a time.Duration containing the amount of time to the next schedule.
 func (t *CronTaskRunner) fetcher(ctx context.Context, req *monitorTask) time.Duration {
 	slog.Info("fetching latest video for channel", slog.String("channel", req.Subscription.URL))
 
 	nextSchedule := time.Until(req.Schedule.Next(time.Now()))
+
+	// Instagram profiles and the other URLs yt-dlp cannot enumerate go through
+	// gallery-dl, which walks the profile and downloads only what is new
+	if downloaders.PrefersGalleryDl(req.Subscription.URL) {
+		return t.scheduleGalleryDl(req, nextSchedule)
+	}
 
 	cmd := exec.CommandContext(
 		ctx,
@@ -154,7 +211,7 @@ func (t *CronTaskRunner) fetcher(ctx context.Context, req *monitorTask) time.Dur
 	d := downloaders.NewGenericDownload(
 		latestVideoURL,
 		append(
-			argsSplitterRe.FindAllString(req.Subscription.Params, 1),
+			argsSplitterRe.FindAllString(req.Subscription.Params, -1),
 			[]string{
 				"--break-on-existing",
 				"--download-archive",

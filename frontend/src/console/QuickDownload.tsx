@@ -15,7 +15,9 @@ import { Badge, Button, Panel, Select, Spinner, TextInput, cx } from './ui'
 const strings = {
   zh: {
     applyTemplate: '套用已保存的参数模板',
-    pickTemplate: '套用模板…',
+    pickTemplate: '套用参数模板…',
+    noTemplatesOption: '暂无模板 — 在「设置 → 参数模板」创建',
+    templateApplied: (name: string) => `已套用模板「${name}」`,
     unknownSize: '未知大小',
     best: '最佳（单文件）',
     unspecified: '不指定',
@@ -51,7 +53,9 @@ const strings = {
   },
   en: {
     applyTemplate: 'Apply a saved argument template',
-    pickTemplate: 'Apply template…',
+    pickTemplate: 'Apply argument template…',
+    noTemplatesOption: 'No template yet — create one under Settings → Argument templates',
+    templateApplied: (name: string) => `Template "${name}" applied`,
     unknownSize: 'unknown size',
     best: 'Best (single file)',
     unspecified: 'Not set',
@@ -89,20 +93,26 @@ const strings = {
 
 type S = typeof strings.zh
 
-function TemplatePicker({ onPick, s }: { onPick: (tpl: CustomTemplate) => void; s: S }) {
+function TemplatePicker({ onPick, s, notify }: { onPick: (tpl: CustomTemplate) => void; s: S; notify: (name: string) => void }) {
   const templates = useAtomValue(savedTemplatesState)
-  if (templates.length === 0) return null
 
   return (
     <Select
       value=""
       onChange={(e) => {
         const tpl = templates.find((t) => t.id === e.target.value)
-        if (tpl) onPick(tpl)
+        if (tpl) {
+          onPick(tpl)
+          notify(tpl.name)
+        }
+        e.currentTarget.value = ''
       }}
       title={s.applyTemplate}
     >
       <option value="">{s.pickTemplate}</option>
+      {templates.length === 0 && (
+        <option value="" disabled>{s.noTemplatesOption}</option>
+      )}
       {templates.map((t) => (
         <option key={t.id} value={t.id}>{t.name}</option>
       ))}
@@ -282,7 +292,11 @@ export default function QuickDownload() {
           <Badge tone="accent">{s.batchBadge}</Badge>
         </div>
         <Suspense fallback={null}>
-          <TemplatePicker s={s} onPick={(tpl) => { setCustomArgs(tpl.content); setShowAdvanced(true) }} />
+          <TemplatePicker
+            s={s}
+            notify={(name) => pushMessage(s.templateApplied(name), 'success')}
+            onPick={(tpl) => { setCustomArgs(tpl.content); setShowAdvanced(true) }}
+          />
         </Suspense>
       </div>
 

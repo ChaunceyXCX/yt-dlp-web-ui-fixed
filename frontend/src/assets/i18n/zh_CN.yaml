@@ -78,5 +78,6 @@ keys:
     Subscribes to a defined channel. Only the last video will be downloaded.
     The monitor job will be scheduled/triggered by a defined cron expression (defaults to every 5 minutes if left blank).
   cronExpressionLabel: 'Cron expression'
+  cronExpressionHint: "默认每天 03:00。主页链接（如 instagram.com/<user>/）走 gallery-dl 并带下载归档：只拉取新增帖子。"
   editButtonLabel: 'Edit'
   newSubscriptionButton: New subscription
